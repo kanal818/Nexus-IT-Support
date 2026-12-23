@@ -1,0 +1,2067 @@
+
+<!DOCTYPE html>
+<html lang="hr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEXUS IT Support — Korisnička podrška i Ticket sustav</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Firebase Compat SDK (App + Firestore za live sinkronizaciju) -->
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          animation: {
+            'marquee-slow': 'marquee 20s linear infinite',
+            'glow-pulse': 'glowPulse 2.4s ease-in-out infinite',
+          },
+          keyframes: {
+            marquee: {
+              '0%': { transform: 'translateX(100%)' },
+              '100%': { transform: 'translateX(-100%)' },
+            },
+            glowPulse: {
+              '0%, 100%': { opacity: '1', textShadow: '0 0 12px rgba(251, 191, 36, 0.85)' },
+              '50%': { opacity: '0.72', textShadow: '0 0 22px rgba(245, 158, 11, 1)' },
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #070b14;
+      color: #f8fafc;
+      overflow-x: hidden;
+    }
+    .glass-panel {
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .glass-card {
+      background: rgba(30, 41, 59, 0.55);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      transition: all 0.2s ease;
+    }
+    .glass-card:hover {
+      border-color: rgba(56, 189, 248, 0.45);
+      background: rgba(30, 41, 59, 0.82);
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.5);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.45);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-cyan-500/30 selection:text-cyan-200">
+
+  <!-- BETA VERZIJA U RAZVOJU - POKRETNA I ISTAKNUTA TRAKA -->
+  <div class="w-full bg-gradient-to-r from-amber-500/25 via-orange-500/25 to-amber-500/25 border-b border-amber-400/40 py-1.5 overflow-hidden relative z-50">
+    <div class="whitespace-nowrap animate-marquee-slow inline-block">
+      <span id="beta-banner-text" class="text-xs sm:text-sm font-extrabold tracking-widest uppercase text-amber-300 animate-glow-pulse px-4">
+        ⚠️ BETA VERZIJA U RAZVOJU — Sustav se aktivno nadograđuje i testira • Svi podaci služe za testiranje funkcionalnosti ⚠️
+      </span>
+    </div>
+  </div>
+
+  <!-- GORNJA NAVIGACIJSKA TRAKA -->
+  <header class="sticky top-0 z-40 glass-panel border-b border-white/10">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Logo -->
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-400 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20 font-extrabold text-slate-950 text-base">
+          NX
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="font-extrabold tracking-tight text-white text-base sm:text-lg">NEXUS</span>
+            <span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">IT SUPPORT</span>
+          </div>
+          <p id="hdr-subtitle" class="text-[11px] text-slate-400 hidden sm:block">Helpdesk &amp; Ticket Sustav</p>
+        </div>
+      </div>
+
+      <!-- Navigacijske kartice (vidljive nakon prijave) -->
+      <nav id="main-nav" class="hidden flex items-center gap-1.5 bg-slate-950/70 p-1 rounded-xl border border-white/10">
+        <button type="button" onclick="switchView('wizard')" id="nav-wizard" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-cyan-500 text-slate-950 cursor-pointer">
+          + Novi Ticket
+        </button>
+        <button type="button" onclick="switchView('tickets')" id="nav-tickets" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition text-slate-300 hover:text-white cursor-pointer flex items-center gap-1.5">
+          <span id="nav-tickets-label">Moji Ticketi</span>
+          <span id="tickets-count-badge" class="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-white/10 text-cyan-300">0</span>
+        </button>
+        <button type="button" onclick="switchView('faq')" id="nav-faq" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition text-slate-300 hover:text-white cursor-pointer">
+          📚 FAQ
+        </button>
+      </nav>
+
+      <!-- Desne kontrole: Jezik (HR/DE), About Us, Profil/Odjava -->
+      <div class="flex items-center gap-2">
+        <div class="flex items-center bg-slate-950/80 border border-white/10 rounded-xl p-0.5">
+          <button type="button" onclick="setLanguage('hr')" id="lang-btn-hr" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-cyan-500 text-slate-950 transition cursor-pointer">🇭🇷 HR</button>
+          <button type="button" onclick="setLanguage('de')" id="lang-btn-de" class="px-2 py-1 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white transition cursor-pointer">🇩🇪 DE</button>
+        </div>
+
+        <button type="button" onclick="openTermsModal(false)" id="btn-about-us" class="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-300 transition cursor-pointer">
+          ℹ️ About Us
+        </button>
+
+        <span id="cloud-sync-pill" class="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-emerald-500/10 border border-emerald-400/25 text-[10px] font-mono text-emerald-300" title="Firebase Firestore Live">
+          🟢 LIVE DB
+        </span>
+
+        <div id="user-pill" class="hidden items-center gap-2 pl-2.5 pr-1.5 py-1 rounded-xl bg-slate-900/90 border border-white/10">
+          <div class="text-right hidden sm:block">
+            <p id="hdr-user-name" class="text-xs font-semibold text-white leading-tight">—</p>
+            <p id="hdr-user-role" class="text-[10px] font-mono text-cyan-400 leading-tight">—</p>
+          </div>
+          <button type="button" onclick="logoutUser()" id="btn-logout" class="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-[11px] font-semibold transition cursor-pointer">
+            Odjava
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- GLAVNI SADRŽAJ -->
+  <main class="flex-grow max-w-5xl w-full mx-auto px-4 py-6 sm:py-8">
+
+    <!-- 0. ZAKLJUČANI EKRAN (AKO KORISNIK NIJE PRIHVATIO UVJETE) -->
+    <section id="view-locked" class="hidden max-w-lg mx-auto mt-8 glass-panel rounded-3xl p-6 sm:p-8 text-center border border-rose-500/30 shadow-2xl">
+      <div class="w-16 h-16 mx-auto rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-3xl mb-4">
+        🔒
+      </div>
+      <h2 id="locked-title" class="text-xl sm:text-2xl font-extrabold text-white mb-2">Pristup aplikaciji je zaključan</h2>
+      <p id="locked-desc" class="text-sm text-slate-300 leading-relaxed mb-6">
+        Za korištenje NEXUS IT Support portala, registraciju korisničkog računa i slanje prijava, obvezno je pročitati i prihvatiti pravila korištenja (About Us &amp; Članci 1.–10.).
+      </p>
+      <button type="button" onclick="openTermsModal(true)" id="locked-btn" class="w-full py-3.5 px-5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-sm shadow-lg shadow-cyan-500/25 transition cursor-pointer">
+        📜 Otvori pravila i prihvati uvjete
+      </button>
+    </section>
+
+    <!-- 1. EKRAN ZA PRIJAVU / REGISTRACIJU -->
+    <section id="view-auth" class="hidden max-w-xl mx-auto">
+      <div class="text-center mb-6">
+        <span id="auth-badge" class="inline-block px-3 py-1 rounded-full text-xs font-mono font-semibold bg-cyan-500/10 text-cyan-300 border border-cyan-400/25 mb-3">
+          SIGURAN PRISTUP SUSTAVU
+        </span>
+        <h1 id="auth-main-title" class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+          Dobrodošli u NEXUS IT Support
+        </h1>
+        <p id="auth-main-sub" class="text-xs sm:text-sm text-slate-400 mt-1.5">
+          Prijavite se postojećim računom, registrirajte novi račun ili uđite kao IT podrška.
+        </p>
+      </div>
+
+      <div class="glass-panel rounded-3xl p-5 sm:p-7 shadow-2xl">
+        <!-- Kartice izbora: Prijava / Registracija / IT Admin -->
+        <div class="grid grid-cols-3 gap-1.5 bg-slate-950/80 p-1.5 rounded-2xl border border-white/10 mb-6">
+          <button type="button" onclick="switchAuthTab('login')" id="tab-auth-login" class="py-2.5 px-2 rounded-xl text-xs font-bold transition bg-cyan-500 text-slate-950 cursor-pointer">
+            🔑 Prijava
+          </button>
+          <button type="button" onclick="switchAuthTab('register')" id="tab-auth-register" class="py-2.5 px-2 rounded-xl text-xs font-bold transition text-slate-300 hover:text-white cursor-pointer">
+            📝 Registracija
+          </button>
+          <button type="button" onclick="switchAuthTab('admin')" id="tab-auth-admin" class="py-2.5 px-2 rounded-xl text-xs font-bold transition text-slate-300 hover:text-white cursor-pointer">
+            🛡️ IT Podrška
+          </button>
+        </div>
+
+        <!-- TAB 1: PRIJAVA KORISNIKA -->
+        <form id="form-user-login" onsubmit="handleUserLogin(event)" class="space-y-4">
+          <div>
+            <label id="lbl-ul-email" class="block text-xs font-semibold text-slate-300 mb-1.5">E-mail adresa</label>
+            <input type="email" id="ul-email" required placeholder="ime.prezime@tvrtka.hr" class="w-full px-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400" />
+          </div>
+          <div>
+            <label id="lbl-ul-pass" class="block text-xs font-semibold text-slate-300 mb-1.5">Lozinka</label>
+            <input type="password" id="ul-pass" required placeholder="••••••••" class="w-full px-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400" />
+          </div>
+          <button type="submit" id="btn-ul-submit" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-sm shadow-lg shadow-cyan-500/20 transition cursor-pointer">
+            Prijavi se u portal →
+          </button>
+          <p id="demo-hint-text" class="text-[11px] text-center text-slate-400 pt-1">
+            Nemate račun? Kliknite karticu <strong class="text-cyan-300">Registracija</strong> iznad.
+          </p>
+        </form>
+
+        <!-- TAB 2: REGISTRACIJA NOVOG KORISNIKA -->
+        <form id="form-user-register" onsubmit="handleUserRegister(event)" class="hidden space-y-4">
+          <div>
+            <label id="lbl-reg-name" class="block text-xs font-semibold text-slate-300 mb-1.5">Ime i prezime</label>
+            <input type="text" id="reg-name" required placeholder="Ivan Horvat" class="w-full px-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400" />
+          </div>
+          <div>
+            <label id="lbl-reg-email" class="block text-xs font-semibold text-slate-300 mb-1.5">E-mail adresa</label>
+            <input type="email" id="reg-email" required placeholder="ime.prezime@tvrtka.hr" class="w-full px-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400" />
+          </div>
+          <div>
+            <label id="lbl-reg-dept" class="block text-xs font-semibold text-slate-300 mb-1.5">Odjel / Profil korisnika</label>
+            <select id="reg-dept" class="w-full px-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-sm text-white focus:outline-none focus:border-cyan-400">
+              <option value="Opći korisnik / Kućni korisnik">Opći korisnik / Kućni korisnik</option>
+              <option value="Gaming & Konzole igrač">Gaming &amp; Konzole igrač</option>
+              <option value="Ured i administracija">Ured i administracija</option>
+              <option value="Prodaja i korisnička služba">Prodaja i korisnička služba</option>
+              <option value="Financije i računovodstvo">Financije i računovodstvo</option>
+            </select>
+          </div>
+          <div>
+            <label id="lbl-reg-pass" class="block text-xs font-semibold text-slate-300 mb-1.5">Lozinka (min. 4 znaka)</label>
+            <input type="password" id="reg-pass" required minlength="4" placeholder="••••••••" class="w-full px-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400" />
+          </div>
+          <button type="submit" id="btn-reg-submit" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-bold text-sm shadow-lg shadow-emerald-500/20 transition cursor-pointer">
+            Registriraj račun i nastavi →
+          </button>
+        </form>
+
+        <!-- TAB 3: IT PODRŠKA / DEVELOPER PRIJAVA -->
+        <form id="form-admin-login" onsubmit="handleAdminLogin(event)" class="hidden space-y-4">
+          <div class="p-3.5 rounded-2xl bg-indigo-500/10 border border-indigo-400/25 text-xs text-indigo-200 leading-relaxed">
+            <span id="admin-box-info">🛡️ Pristup rezerviran isključivo za ovlaštene IT administratore i developere sustava.</span>
+          </div>
+          <div>
+            <label id="lbl-admin-pass" class="block text-xs font-semibold text-slate-300 mb-1.5">Administratorska lozinka</label>
+            <input type="password" id="admin-pass" required placeholder="••••••••" class="w-full px-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-400" />
+          </div>
+          <button type="submit" id="btn-admin-submit" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-400 hover:to-purple-500 text-white font-bold text-sm shadow-lg shadow-indigo-500/25 transition cursor-pointer">
+            Otključaj IT Admin konzolu →
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- 2. ČAROBNJAK ZA PRIJAVU PROBLEMA (4 KORAKA) -->
+    <section id="view-wizard" class="hidden">
+      <!-- Traka napretka -->
+      <div class="glass-panel rounded-2xl p-4 mb-6">
+        <div class="flex items-center justify-between text-xs font-semibold mb-2">
+          <span id="wiz-step-indicator" class="text-cyan-400 font-mono">KORAK 1 / 4</span>
+          <span id="wiz-step-title" class="text-slate-300">Odabir kategorije problema</span>
+        </div>
+        <div class="w-full h-2 bg-slate-900 rounded-full overflow-hidden">
+          <div id="wiz-progress-bar" class="h-full bg-gradient-to-r from-cyan-400 to-blue-600 transition-all duration-300" style="width: 25%"></div>
+        </div>
+      </div>
+
+      <!-- KORAK 1: KATEGORIJA -->
+      <div id="wizard-step-1" class="space-y-4">
+        <div class="mb-4">
+          <h2 id="s1-heading" class="text-xl sm:text-2xl font-extrabold text-white">S čime trebate pomoć danas?</h2>
+          <p id="s1-sub" class="text-xs sm:text-sm text-slate-400 mt-1">Odaberite područje koje najbolje opisuje vaš tehnički problem.</p>
+        </div>
+        <div id="category-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5"></div>
+      </div>
+
+      <!-- KORAK 2: SUSTAV / UREĐAJ -->
+      <div id="wizard-step-2" class="hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <span id="s2-cat-pill" class="inline-block text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-400/30 mb-1.5">—</span>
+            <h2 id="s2-heading" class="text-xl sm:text-2xl font-extrabold text-white">Odaberite specifični sustav ili uređaj</h2>
+          </div>
+          <button type="button" onclick="goToStep(1)" id="btn-back-1" class="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-slate-300 border border-white/10 cursor-pointer">
+            ← Natrag
+          </button>
+        </div>
+        <div id="system-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3.5"></div>
+      </div>
+
+      <!-- KORAK 3: DETALJI PROBLEMA + SLIKA DO 5 MB -->
+      <div id="wizard-step-3" class="hidden space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span id="s3-sys-pill" class="inline-block text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-400/30 mb-1.5">—</span>
+            <h2 id="s3-heading" class="text-xl sm:text-2xl font-extrabold text-white">Opišite problem i priložite sliku</h2>
+          </div>
+          <button type="button" onclick="goToStep(2)" id="btn-back-2" class="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-slate-300 border border-white/10 cursor-pointer">
+            ← Natrag
+          </button>
+        </div>
+
+        <div class="glass-panel rounded-3xl p-5 sm:p-6 space-y-5">
+          <!-- Hitnost -->
+          <div>
+            <label id="lbl-urgency" class="block text-xs font-semibold text-slate-300 mb-2">Razina hitnosti</label>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" id="urgency-options">
+              <button type="button" onclick="selectUrgency(0)" id="urg-btn-0" class="urg-btn py-2.5 px-3 rounded-xl border border-white/10 bg-slate-900/70 text-xs font-semibold text-slate-300 cursor-pointer">🟢 Niska</button>
+              <button type="button" onclick="selectUrgency(1)" id="urg-btn-1" class="urg-btn py-2.5 px-3 rounded-xl border border-cyan-400 bg-cyan-500/15 text-xs font-semibold text-cyan-200 cursor-pointer">🟡 Srednja</button>
+              <button type="button" onclick="selectUrgency(2)" id="urg-btn-2" class="urg-btn py-2.5 px-3 rounded-xl border border-white/10 bg-slate-900/70 text-xs font-semibold text-slate-300 cursor-pointer">🟠 Visoka</button>
+              <button type="button" onclick="selectUrgency(3)" id="urg-btn-3" class="urg-btn py-2.5 px-3 rounded-xl border border-white/10 bg-slate-900/70 text-xs font-semibold text-slate-300 cursor-pointer">🔴 Kritična</button>
+            </div>
+          </div>
+
+          <!-- Lokacija -->
+          <div>
+            <label id="lbl-location" class="block text-xs font-semibold text-slate-300 mb-2">Lokacija rada / uređaja</label>
+            <div class="grid grid-cols-3 gap-2">
+              <button type="button" onclick="selectLocation(0)" id="loc-btn-0" class="loc-btn py-2.5 px-3 rounded-xl border border-cyan-400 bg-cyan-500/15 text-xs font-semibold text-cyan-200 cursor-pointer">🏢 Ured / Poslovnica</button>
+              <button type="button" onclick="selectLocation(1)" id="loc-btn-1" class="loc-btn py-2.5 px-3 rounded-xl border border-white/10 bg-slate-900/70 text-xs font-semibold text-slate-300 cursor-pointer">🏠 Rad od kuće / Dom</button>
+              <button type="button" onclick="selectLocation(2)" id="loc-btn-2" class="loc-btn py-2.5 px-3 rounded-xl border border-white/10 bg-slate-900/70 text-xs font-semibold text-slate-300 cursor-pointer">✈️ Na terenu / Put</button>
+            </div>
+          </div>
+
+          <!-- Naslov problema -->
+          <div>
+            <label id="lbl-ticket-subject" class="block text-xs font-semibold text-slate-300 mb-1.5">Kratki naslov problema *</label>
+            <input type="text" id="ticket-subject" placeholder="Npr. PS5 izbacuje grešku CE-108255-1 pri pokretanju igre" class="w-full px-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400" />
+          </div>
+
+          <!-- Detaljan opis -->
+          <div>
+            <label id="lbl-ticket-desc" class="block text-xs font-semibold text-slate-300 mb-1.5">Detaljan opis problema *</label>
+            <textarea id="ticket-description" rows="4" placeholder="Opišite što se događa, kada je problem počeo i što ste već pokušali..." class="w-full px-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"></textarea>
+          </div>
+
+          <!-- Kod greške i Snimka zaslona (do 5 MB) -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label id="lbl-ticket-errcode" class="block text-xs font-semibold text-slate-300 mb-1.5">Kod greške (opcionalno)</label>
+              <input type="text" id="ticket-error-code" placeholder="Npr. ERR_CONNECTION_REFUSED, 0x80070005..." class="w-full px-4 py-2.5 rounded-xl bg-slate-900/90 border border-white/10 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400" />
+            </div>
+
+            <div>
+              <label id="lbl-ticket-attach" class="block text-xs font-semibold text-slate-300 mb-1.5">Snimka zaslona (maks. 5 MB, opcionalno)</label>
+              <label class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-dashed border-white/20 hover:border-cyan-400/50 text-xs text-slate-400 flex items-center justify-between gap-2 cursor-pointer">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span>📎</span>
+                  <span id="attachment-label" class="truncate">Odaberite sliku do 5 MB (.png, .jpg, .webp)</span>
+                </div>
+                <button type="button" id="remove-attachment-btn" onclick="clearAttachment(event)" class="hidden text-rose-400 hover:text-rose-300 font-bold px-1.5 py-0.5 rounded bg-rose-500/10 cursor-pointer shrink-0">✕</button>
+                <input type="file" id="ticket-file-input" accept="image/png,image/jpeg,image/webp,image/gif" onchange="handleFileAttachment(event)" class="hidden" />
+              </label>
+              <div id="attachment-preview-box" class="hidden mt-2 p-2 rounded-xl bg-slate-950/80 border border-white/10 flex items-center gap-3">
+                <img id="attachment-preview-img" src="" alt="Pregled priloga" class="w-12 h-12 rounded-lg object-cover border border-white/15 shrink-0" />
+                <div class="min-w-0 flex-grow">
+                  <p id="attachment-preview-name" class="text-[11px] font-semibold text-cyan-300 truncate">—</p>
+                  <p id="attachment-preview-size" class="text-[10px] font-mono text-slate-400">—</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="pt-2 flex justify-end">
+            <button type="button" onclick="prepareStep4()" id="btn-step3-next" class="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-sm shadow-lg shadow-cyan-500/20 transition cursor-pointer">
+              Pregledaj ticket prije slanja →
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- KORAK 4: SAŽETAK I SLANJE -->
+      <div id="wizard-step-4" class="hidden space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span id="s4-badge" class="inline-block text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 mb-1.5">ZAVRŠNI PREGLED</span>
+            <h2 id="s4-heading" class="text-xl sm:text-2xl font-extrabold text-white">Provjerite podatke prije slanja</h2>
+          </div>
+          <button type="button" onclick="goToStep(3)" id="btn-back-3" class="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-slate-300 border border-white/10 cursor-pointer">
+            ← Uredi opis
+          </button>
+        </div>
+
+        <div class="glass-panel rounded-3xl p-5 sm:p-6 space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div class="p-3 rounded-2xl bg-slate-900/80 border border-white/5">
+              <p id="sum-lbl-id" class="text-slate-400 mb-0.5">Kod prijave</p>
+              <p id="sum-ticket-id" class="font-mono font-bold text-cyan-400 text-sm">#SUP-2026-000</p>
+            </div>
+            <div class="p-3 rounded-2xl bg-slate-900/80 border border-white/5">
+              <p id="sum-lbl-user" class="text-slate-400 mb-0.5">Podnositelj</p>
+              <p id="sum-user" class="font-semibold text-white">—</p>
+            </div>
+            <div class="p-3 rounded-2xl bg-slate-900/80 border border-white/5">
+              <p id="sum-lbl-cat" class="text-slate-400 mb-0.5">Kategorija / Sustav</p>
+              <p id="sum-cat-sys" class="font-semibold text-white">—</p>
+            </div>
+            <div class="p-3 rounded-2xl bg-slate-900/80 border border-white/5">
+              <p id="sum-lbl-urg" class="text-slate-400 mb-0.5">Hitnost i lokacija</p>
+              <p id="sum-urg-loc" class="font-semibold text-amber-300">—</p>
+            </div>
+          </div>
+
+          <div class="p-4 rounded-2xl bg-slate-950/80 border border-white/10 space-y-2">
+            <p id="sum-lbl-subject" class="text-[11px] font-mono text-slate-400 uppercase">Predmet i opis problema</p>
+            <h3 id="email-body-subject" class="text-base font-bold text-white">—</h3>
+            <p id="email-body-desc" class="text-xs sm:text-sm text-slate-300 whitespace-pre-line leading-relaxed">—</p>
+            <div class="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span id="email-body-attachment" class="font-mono text-cyan-300">Bez privitka</span>
+              <span id="email-body-recipient" class="text-slate-400">Primatelj: NEXUS IT Podrška</span>
+            </div>
+            <div id="sum-image-preview-wrap" class="hidden pt-2">
+              <img id="sum-image-preview" src="" alt="Priložena slika" class="max-h-48 rounded-xl border border-white/15 object-contain" />
+            </div>
+          </div>
+
+          <button type="button" onclick="submitTicket()" id="btn-submit-ticket" class="w-full py-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-extrabold text-sm sm:text-base shadow-xl shadow-emerald-500/20 transition cursor-pointer">
+            🚀 Pošalji ticket IT podršci
+          </button>
+        </div>
+      </div>
+
+      <!-- KORAK 5: POTVRDA SLANJA -->
+      <div id="wizard-step-5" class="hidden max-w-lg mx-auto glass-panel rounded-3xl p-6 sm:p-8 text-center space-y-4">
+        <div class="w-16 h-16 mx-auto rounded-2xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-3xl">
+          ✅
+        </div>
+        <h2 id="s5-heading" class="text-2xl font-extrabold text-white">Ticket je uspješno poslan!</h2>
+        <p id="s5-desc" class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+          Vaša prijava je zaprimljena i dodijeljena IT timu. Status i odgovore možete pratiti u kartici Moji Ticketi.
+        </p>
+        <div class="p-3 rounded-2xl bg-slate-900/90 border border-white/10">
+          <p id="s5-code-lbl" class="text-[11px] text-slate-400">Vaš referentni kod prijave:</p>
+          <p id="final-ticket-code" class="text-lg font-mono font-extrabold text-cyan-400 mt-0.5">#SUP-2026-000</p>
+        </div>
+        <div class="flex flex-col sm:flex-row gap-2.5 pt-2">
+          <button type="button" onclick="switchView('tickets')" id="btn-go-tickets" class="flex-1 py-3 px-4 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs sm:text-sm transition cursor-pointer">
+            📋 Otvori Moje Tickete
+          </button>
+          <button type="button" onclick="resetWizard()" id="btn-new-another" class="flex-1 py-3 px-4 rounded-xl bg-white/5 hover:bg-white/10 text-white font-semibold text-xs sm:text-sm border border-white/10 transition cursor-pointer">
+            + Prijavi novi problem
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. POPIS TICKETA (KORISNIČKI + IT ADMIN KONZOLA) -->
+    <section id="view-tickets" class="hidden space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 id="tickets-page-title" class="text-xl sm:text-2xl font-extrabold text-white">Moji Ticketi</h2>
+          <p id="tickets-page-sub" class="text-xs sm:text-sm text-slate-400">Pregled svih poslanih zahtjeva i izravna komunikacija s IT podrškom.</p>
+        </div>
+        <button type="button" onclick="switchView('wizard')" id="btn-tickets-new" class="px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs transition cursor-pointer">
+          + Novi Ticket
+        </button>
+      </div>
+
+      <!-- ADMIN KPI STATISTIKA (SAMO ZA IT DEVELOPERA) -->
+      <div id="admin-kpi-bar" class="hidden grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <div class="glass-panel rounded-2xl p-3.5">
+          <p id="kpi-lbl-total" class="text-[11px] text-slate-400">Ukupno ticketa</p>
+          <p id="kpi-val-total" class="text-xl font-extrabold text-white font-mono mt-0.5">0</p>
+        </div>
+        <div class="glass-panel rounded-2xl p-3.5">
+          <p id="kpi-lbl-pending" class="text-[11px] text-amber-300/80">Na čekanju / U obradi</p>
+          <p id="kpi-val-pending" class="text-xl font-extrabold text-amber-300 font-mono mt-0.5">0</p>
+        </div>
+        <div class="glass-panel rounded-2xl p-3.5">
+          <p id="kpi-lbl-resolved" class="text-[11px] text-emerald-300/80">Riješeno</p>
+          <p id="kpi-val-resolved" class="text-xl font-extrabold text-emerald-400 font-mono mt-0.5">0</p>
+        </div>
+        <div class="glass-panel rounded-2xl p-3.5">
+          <p id="kpi-lbl-rating" class="text-[11px] text-cyan-300/80">Prosječna ocjena</p>
+          <p id="kpi-val-rating" class="text-xl font-extrabold text-cyan-300 font-mono mt-0.5">— ⭐</p>
+        </div>
+        <button type="button" onclick="toggleRegisteredUsersPanel()" class="glass-panel hover:border-indigo-400/50 rounded-2xl p-3.5 text-left transition cursor-pointer col-span-2 sm:col-span-1">
+          <p id="kpi-lbl-users" class="text-[11px] text-indigo-300">Registrirani korisnici</p>
+          <div class="flex items-center justify-between mt-0.5">
+            <p id="kpi-val-users" class="text-xl font-extrabold text-indigo-300 font-mono">0</p>
+            <span id="kpi-users-toggle-hint" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200">Prikaži</span>
+          </div>
+        </button>
+      </div>
+
+      <!-- POPIS REGISTRIRANIH KORISNIKA (SAMO ZA IT DEVELOPERA) -->
+      <div id="admin-users-panel" class="hidden glass-panel rounded-2xl p-4 border border-indigo-400/30 space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 id="admin-users-heading" class="text-xs sm:text-sm font-extrabold text-indigo-200 uppercase tracking-wider">👥 Registrirani korisnici u sustavu</h3>
+          <button type="button" onclick="toggleRegisteredUsersPanel()" class="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded bg-white/5 cursor-pointer">✕</button>
+        </div>
+        <div id="admin-users-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-64 overflow-y-auto"></div>
+      </div>
+
+      <!-- POSEBNA TRAŽILICA PO KODU TICKETA (SAMO ZA IT DEVELOPERA) -->
+      <div id="admin-search-box" class="hidden glass-panel rounded-2xl p-3.5 border border-indigo-400/30">
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <div class="relative flex-grow">
+            <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-indigo-300 text-sm">🔍</span>
+            <input type="text" id="admin-code-search" oninput="renderTicketsList()" onkeydown="handleAdminSearchEnter(event)" placeholder="IT Developer tražilica: upišite kod ticketa (npr. SUP-2026-819 ili 819), ime ili e-mail..." class="w-full pl-10 pr-9 py-2.5 rounded-xl bg-slate-950/90 border border-indigo-400/30 text-xs sm:text-sm text-white placeholder-slate-400 focus:outline-none focus:border-indigo-400" />
+            <button type="button" id="clear-admin-search-btn" onclick="clearAdminSearch()" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs px-1.5 py-0.5 rounded bg-white/10 cursor-pointer">✕</button>
+          </div>
+          <span id="admin-search-hint" class="text-[11px] font-mono text-indigo-300 px-2 shrink-0">Enter = otvori</span>
+        </div>
+      </div>
+
+      <!-- FILTERI STATUSA -->
+      <div class="flex flex-wrap gap-2">
+        <button type="button" onclick="setTicketFilter('ALL')" id="flt-ALL" class="flt-btn px-3.5 py-1.5 rounded-xl text-xs font-bold bg-cyan-500 text-slate-950 cursor-pointer">Svi</button>
+        <button type="button" onclick="setTicketFilter('Na čekanju')" id="flt-PENDING" class="flt-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white/5 text-slate-300 border border-white/10 cursor-pointer">⏳ Na čekanju</button>
+        <button type="button" onclick="setTicketFilter('Nije riješeno')" id="flt-OPEN" class="flt-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white/5 text-slate-300 border border-white/10 cursor-pointer">🔧 Nije riješeno</button>
+        <button type="button" onclick="setTicketFilter('Riješeno')" id="flt-RESOLVED" class="flt-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white/5 text-slate-300 border border-white/10 cursor-pointer">✅ Riješeno</button>
+      </div>
+
+      <!-- LISTA TICKETA -->
+      <div id="tickets-list-container" class="space-y-3"></div>
+    </section>
+
+    <!-- 4. BAZA ZNANJA / FAQ -->
+    <section id="view-faq" class="hidden space-y-5">
+      <div>
+        <span class="inline-block text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-400/30 mb-1.5">SELF-SERVICE BAZA ZNANJA</span>
+        <h2 id="faq-page-title" class="text-xl sm:text-2xl font-extrabold text-white">Česta pitanja i brza rješenja</h2>
+        <p id="faq-page-sub" class="text-xs sm:text-sm text-slate-400 mt-1">Isprobajte ove provjerene korake prije otvaranja novog ticketa.</p>
+      </div>
+      <div id="faq-list-container" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+    </section>
+
+  </main>
+
+  <!-- MODAL: DETALJI TICKETA I CHAT -->
+  <div id="ticket-detail-modal" class="hidden fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4">
+    <div class="glass-panel w-full max-w-2xl max-h-[92vh] rounded-3xl border border-white/15 shadow-2xl flex flex-col overflow-hidden">
+      <!-- Fiksno zaglavlje modala -->
+      <div class="px-4 sm:px-6 py-3.5 border-b border-white/10 flex items-start justify-between gap-3 shrink-0 bg-slate-900/90">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2 mb-1">
+            <span id="modal-ticket-id" class="font-mono text-xs font-bold text-cyan-400">#SUP-2026-000</span>
+            <span id="modal-ticket-status-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold">—</span>
+          </div>
+          <h3 id="modal-ticket-subject" class="text-base sm:text-lg font-extrabold text-white leading-snug">—</h3>
+          <p id="modal-ticket-meta" class="text-[11px] text-slate-400 mt-0.5">—</p>
+        </div>
+        <button type="button" onclick="closeTicketModal()" class="w-8 h-8 rounded-xl bg-white/5 hover:bg-white/15 text-slate-300 flex items-center justify-center text-sm font-bold shrink-0 cursor-pointer">✕</button>
+      </div>
+
+      <!-- Prostrani središnji dio koji se skrola zajedno (Detalji + Status + Chat poruke) -->
+      <div id="modal-scroll-body" class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
+        <!-- Metapodaci -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs p-3 rounded-2xl bg-slate-900/80 border border-white/5">
+          <div>
+            <p id="md-lbl-cat" class="text-slate-400 text-[11px]">Tema</p>
+            <p id="modal-meta-cat" class="font-semibold text-white">—</p>
+          </div>
+          <div>
+            <p id="md-lbl-sys" class="text-slate-400 text-[11px]">Sustav</p>
+            <p id="modal-meta-sys" class="font-semibold text-cyan-300">—</p>
+          </div>
+          <div>
+            <p id="md-lbl-urg" class="text-slate-400 text-[11px]">Hitnost</p>
+            <p id="modal-meta-urg" class="font-semibold text-amber-300">—</p>
+          </div>
+          <div>
+            <p id="md-lbl-date" class="text-slate-400 text-[11px]">Kreirano</p>
+            <p id="modal-meta-date" class="font-mono text-slate-200">—</p>
+          </div>
+        </div>
+
+        <!-- Promjena statusa (vidljivo IT Adminu) -->
+        <div id="modal-status-controls" class="hidden p-3 rounded-2xl bg-indigo-500/10 border border-indigo-400/25 space-y-2">
+          <div class="flex items-center justify-between text-[11px]">
+            <span id="md-status-title" class="font-bold text-indigo-200 uppercase tracking-wider">Promjena statusa ticketa:</span>
+            <span id="md-status-auto" class="text-slate-400">Automatski + ručno</span>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <button type="button" onclick="changeTicketStatus('Na čekanju')" id="btn-st-pending" class="py-2 px-2 rounded-xl border border-white/10 bg-slate-900/80 text-xs font-semibold text-slate-300 cursor-pointer">⏳ Na čekanju</button>
+            <button type="button" onclick="changeTicketStatus('Nije riješeno')" id="btn-st-open" class="py-2 px-2 rounded-xl border border-white/10 bg-slate-900/80 text-xs font-semibold text-slate-300 cursor-pointer">🔧 Nije riješeno</button>
+            <button type="button" onclick="changeTicketStatus('Riješeno')" id="btn-st-resolved" class="py-2 px-2 rounded-xl border border-white/10 bg-slate-900/80 text-xs font-semibold text-slate-300 cursor-pointer">✅ Riješeno</button>
+          </div>
+        </div>
+
+        <!-- Ocjena podrške (kada je ticket Riješen) -->
+        <div id="modal-rating-box" class="hidden p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-400/25 flex flex-wrap items-center justify-between gap-2">
+          <span id="md-rating-prompt" class="text-xs font-semibold text-emerald-200">⭐ Ocijenite kvalitetu IT podrške:</span>
+          <div class="flex items-center gap-1" id="rating-stars-row">
+            <button type="button" onclick="rateTicket(1)" class="px-2 py-1 rounded-lg bg-slate-900/80 hover:bg-amber-500/20 text-xs font-bold text-amber-300 cursor-pointer">1⭐</button>
+            <button type="button" onclick="rateTicket(2)" class="px-2 py-1 rounded-lg bg-slate-900/80 hover:bg-amber-500/20 text-xs font-bold text-amber-300 cursor-pointer">2⭐</button>
+            <button type="button" onclick="rateTicket(3)" class="px-2 py-1 rounded-lg bg-slate-900/80 hover:bg-amber-500/20 text-xs font-bold text-amber-300 cursor-pointer">3⭐</button>
+            <button type="button" onclick="rateTicket(4)" class="px-2 py-1 rounded-lg bg-slate-900/80 hover:bg-amber-500/20 text-xs font-bold text-amber-300 cursor-pointer">4⭐</button>
+            <button type="button" onclick="rateTicket(5)" class="px-2 py-1 rounded-lg bg-slate-900/80 hover:bg-amber-500/20 text-xs font-bold text-amber-300 cursor-pointer">5⭐</button>
+          </div>
+        </div>
+
+        <!-- Povijest poruka -->
+        <div id="modal-messages-list" class="space-y-3 min-h-[220px]"></div>
+      </div>
+
+      <!-- Donji fiksni okvir za odgovor -->
+      <div class="px-4 sm:px-6 py-3 border-t border-white/10 bg-slate-950/95 shrink-0 space-y-2">
+        <!-- Brzi predlošci i interna bilješka (samo za IT Admina) -->
+        <div id="admin-reply-tools" class="hidden space-y-2">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span id="lbl-canned" class="text-[10px] font-mono text-slate-400">Brzi odgovor:</span>
+            <button type="button" onclick="insertCannedReply(0)" id="can-btn-0" class="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-[11px] text-cyan-300 border border-white/10 cursor-pointer">🔄 Restart uređaja</button>
+            <button type="button" onclick="insertCannedReply(1)" id="can-btn-1" class="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-[11px] text-cyan-300 border border-white/10 cursor-pointer">📸 Zatraži snimku</button>
+            <button type="button" onclick="insertCannedReply(2)" id="can-btn-2" class="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-[11px] text-emerald-300 border border-white/10 cursor-pointer">✅ Riješeno</button>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <label class="flex items-center gap-1.5 text-emerald-300 cursor-pointer">
+              <input type="checkbox" id="resolve-on-reply-chk" class="rounded accent-emerald-500" />
+              <span id="lbl-resolve-chk">Odmah označi kao Riješeno nakon slanja</span>
+            </label>
+            <label class="flex items-center gap-1.5 text-amber-300 cursor-pointer">
+              <input type="checkbox" id="internal-note-chk" class="rounded accent-amber-500" />
+              <span id="lbl-internal-chk">🔒 Interna IT bilješka (korisnik ne vidi)</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="flex gap-2">
+          <input type="text" id="modal-reply-input" onkeydown="if(event.key==='Enter') sendDirectReply()" placeholder="Napišite odgovor ili dodatne informacije..." class="flex-grow px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400" />
+          <button type="button" onclick="sendDirectReply()" id="btn-send-reply" class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-xs sm:text-sm shrink-0 cursor-pointer">
+            Pošalji
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ABOUT US I UVJETI KORIŠTENJA (ČLANCI 1. - 10.) -->
+  <div id="terms-modal" class="hidden fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
+    <div class="glass-panel w-full max-w-2xl max-h-[90vh] rounded-3xl border border-cyan-400/30 shadow-2xl flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3 bg-slate-900/90 shrink-0">
+        <div>
+          <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">NEXUS IT SUPPORT</span>
+          <h3 id="terms-modal-title" class="text-base sm:text-lg font-extrabold text-white mt-1">About Us &amp; Uvjeti korištenja (Članci 1.–10.)</h3>
+        </div>
+        <button type="button" onclick="declineTerms()" class="w-8 h-8 rounded-xl bg-white/5 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 flex items-center justify-center text-sm font-bold cursor-pointer">✕</button>
+      </div>
+
+      <div id="terms-content-body" class="flex-1 overflow-y-auto px-5 py-4 space-y-3 text-xs sm:text-sm text-slate-300 leading-relaxed"></div>
+
+      <div class="px-5 py-4 border-t border-white/10 bg-slate-950/90 flex flex-col sm:flex-row items-center justify-end gap-2.5 shrink-0">
+        <button type="button" onclick="declineTerms()" id="btn-terms-decline" class="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-xs font-bold transition cursor-pointer">
+          ✕ Ne prihvaćam
+        </button>
+        <button type="button" onclick="acceptTerms()" id="btn-terms-accept" class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs font-extrabold shadow-lg shadow-emerald-500/20 transition cursor-pointer">
+          ✓ Prihvaćam sve članke i nastavljam
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST OBAVIJEST -->
+  <div id="toast-box" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-3 rounded-2xl bg-slate-900/95 border border-cyan-400/40 text-xs sm:text-sm font-semibold text-white shadow-2xl backdrop-blur-md max-w-[92vw] text-center"></div>
+
+  <script>
+    // =========================================================
+    // 1. GLOBALNO STANJE APLIKACIJE I FIREBASE FIRESTORE BAZA
+    // =========================================================
+    const ADMIN_PASSWORD_SECRET = 'Nagato8493';
+    const WEB3FORMS_ACCESS_KEY = '';
+    const STORAGE_KEY_TICKETS = 'nexus_it_tickets_v2';
+    const STORAGE_KEY_USERS = 'nexus_it_users_v2';
+    const STORAGE_KEY_TERMS = 'nexus_it_terms_accepted_v2';
+
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyC3y06HCzoIHH_NmYUAN_VlK6T30Bue8kc",
+      authDomain: "nexus-support-394d4.firebaseapp.com",
+      projectId: "nexus-support-394d4",
+      storageBucket: "nexus-support-394d4.firebasestorage.app",
+      messagingSenderId: "857843150631",
+      appId: "1:857843150631:web:6919693b6241357cb14302",
+      measurementId: "G-7WPLZY0DDX"
+    };
+
+    let db = null;
+    let cloudTicketsCache = [];
+    let cloudUsersCache = [];
+    let cloudReady = false;
+
+    try {
+      if (window.firebase && !firebase.apps.length) {
+        firebase.initializeApp(FIREBASE_CONFIG);
+      }
+      if (window.firebase) {
+        db = firebase.firestore();
+        cloudReady = true;
+      }
+    } catch (err) {
+      console.warn('Firebase init fallback to localStorage:', err);
+    }
+
+    const state = {
+      lang: 'hr',
+      termsAccepted: false,
+      termsMandatoryMode: true,
+      user: null,
+      activeView: 'auth',
+      wizardStep: 1,
+      selectedCategory: null,
+      selectedSystem: null,
+      selectedUrgencyIdx: 1,
+      selectedUrgency: 'Srednja',
+      selectedLocationIdx: 0,
+      selectedLocation: 'Ured / Poslovnica',
+      attachmentName: '',
+      attachmentSizeLabel: '',
+      attachmentDataUrl: '',
+      generatedTicketId: '',
+      currentFilter: 'ALL',
+      activeModalTicketId: null
+    };
+
+    // =========================================================
+    // 2. KATALOG TEMA, SUSTAVA, FAQ I ČLANAKA (HR / DE)
+    // =========================================================
+    const CATEGORIES = [
+      {
+        id: 'gaming',
+        icon: '🎮',
+        hr: { title: 'Konzole i Gaming PC', desc: 'PS5, Xbox, Nintendo Switch, Steam, GPU i FPS problemi' },
+        de: { title: 'Konsolen & Gaming-PC', desc: 'PS5, Xbox, Nintendo Switch, Steam, GPU & FPS-Probleme' },
+        systems: [
+          { hr: 'PlayStation 5 / PS4 (PSN, greške, kontroleri)', de: 'PlayStation 5 / PS4 (PSN, Fehlercodes, Controller)' },
+          { hr: 'Xbox Series X|S / Xbox One (Game Pass, mreža)', de: 'Xbox Series X|S / Xbox One (Game Pass, Netzwerk)' },
+          { hr: 'Nintendo Switch / OLED (eShop, Joy-Con)', de: 'Nintendo Switch / OLED (eShop, Joy-Con)' },
+          { hr: 'Gaming PC / Laptop (GPU driveri, pad FPS-a, pregrijavanje)', de: 'Gaming-PC / Laptop (GPU-Treiber, FPS-Drops, Überhitzung)' },
+          { hr: 'Steam / Epic Games / Battle.net / Discord', de: 'Steam / Epic Games / Battle.net / Discord' }
+        ]
+      },
+      {
+        id: 'accounts',
+        icon: '🔐',
+        hr: { title: 'Računi i sigurnost', desc: 'Lozinke, 2FA autentifikacija, zaključani računi i prava' },
+        de: { title: 'Konten & Sicherheit', desc: 'Passwörter, 2FA-Authentifizierung, gesperrte Konten & Rechte' },
+        systems: [
+          { hr: 'Resetiranje lozinke / Otključavanje računa', de: 'Passwort zurücksetzen / Konto entsperren' },
+          { hr: 'Dvofaktorska autentifikacija (2FA / Authenticator)', de: 'Zwei-Faktor-Authentifizierung (2FA / Authenticator)' },
+          { hr: 'Prava pristupa i ovlasti', de: 'Zugriffsrechte und Berechtigungen' },
+          { hr: 'Sumnjiva aktivnost / Sigurnosni incident', de: 'Verdächtige Aktivität / Sicherheitsvorfall' }
+        ]
+      },
+      {
+        id: 'network',
+        icon: '🌐',
+        hr: { title: 'Mreža, Wi-Fi i VPN', desc: 'Prekidi interneta, spora veza, NAT tip i VPN pristup' },
+        de: { title: 'Netzwerk, WLAN & VPN', desc: 'Internetabbrüche, langsame Verbindung, NAT-Typ & VPN' },
+        systems: [
+          { hr: 'VPN povezivanje na daljinu', de: 'VPN-Fernzugriff' },
+          { hr: 'Wi-Fi / LAN mrežna veza i router', de: 'WLAN / LAN-Netzwerkverbindung & Router' },
+          { hr: 'NAT Type / Port Forwarding za igre', de: 'NAT-Typ / Portweiterleitung für Spiele' },
+          { hr: 'Pristup mrežnim diskovima i serverima', de: 'Zugriff auf Netzlaufwerke und Server' }
+        ]
+      },
+      {
+        id: 'hardware',
+        icon: '💻',
+        hr: { title: 'Računala i oprema', desc: 'Laptopi, monitori, pisači, tipkovnice i kvarovi uređaja' },
+        de: { title: 'Computer & Hardware', desc: 'Laptops, Monitore, Drucker, Tastaturen & Gerätedefekte' },
+        systems: [
+          { hr: 'Službeni ili osobni laptop / PC', de: 'Dienst- oder Privat-Laptop / PC' },
+          { hr: 'Monitor, docking stanica i kablovi', de: 'Monitor, Dockingstation & Kabel' },
+          { hr: 'Pisač / Skener', de: 'Drucker / Scanner' },
+          { hr: 'Slušalice, mikrofon, kamera i periferija', de: 'Headset, Mikrofon, Kamera & Peripherie' }
+        ]
+      },
+      {
+        id: 'software',
+        icon: '🧩',
+        hr: { title: 'Aplikacije i E-mail', desc: 'Microsoft 365, Teams, Outlook, instalacija programa' },
+        de: { title: 'Software & E-Mail', desc: 'Microsoft 365, Teams, Outlook, Programminstallation' },
+        systems: [
+          { hr: 'Outlook / E-mail klijent', de: 'Outlook / E-Mail-Client' },
+          { hr: 'Microsoft Teams / Zoom', de: 'Microsoft Teams / Zoom' },
+          { hr: 'Windows / macOS ažuriranja i greške', de: 'Windows / macOS Updates & Systemfehler' },
+          { hr: 'Zahtjev za instalaciju novog softvera', de: 'Anfrage zur Installation neuer Software' }
+        ]
+      },
+      {
+        id: 'other',
+        icon: '🛠️',
+        hr: { title: 'Ostali IT zahtjevi', desc: 'Savjetovanje, opći upiti i specifični tehnički problemi' },
+        de: { title: 'Sonstige IT-Anfragen', desc: 'Beratung, allgemeine Fragen & spezielle technische Probleme' },
+        systems: [
+          { hr: 'Opći tehnički upit', de: 'Allgemeine technische Anfrage' },
+          { hr: 'Sigurnosna kopija i oporavak podataka', de: 'Datensicherung & Datenwiederherstellung' },
+          { hr: 'Prijedlog poboljšanja sustava', de: 'Verbesserungsvorschlag für das System' }
+        ]
+      }
+    ];
+
+    const FAQ_ITEMS = [
+      {
+        tag: '🎮 PS5 / KONZOLE',
+        hrQ: 'PS5 greška CE-108255-1 pri pokretanju igre',
+        hrA: '1. Provjerite jesu li sustav i igra ažurirani na zadnju verziju.\n2. Pokrenite PS5 u Safe Modeu (držite tipku za paljenje 7 sekundi) i odaberite "Clear Cache and Rebuild Database".\n3. Ako se greška ponavlja samo na jednoj igri, ponovno je instalirajte.',
+        deQ: 'PS5-Fehler CE-108255-1 beim Starten eines Spiels',
+        deA: '1. Stellen Sie sicher, dass System und Spiel auf dem neuesten Stand sind.\n2. Starten Sie die PS5 im Sicherheitsmodus (Power-Taste 7 Sek. halten) und wählen Sie "Cache leeren und Datenbank neu aufbauen".\n3. Installieren Sie das betroffene Spiel bei Bedarf neu.'
+      },
+      {
+        tag: '🌐 VPN / MREŽA',
+        hrQ: 'VPN javlja grešku povezivanja (Error 809 / Timeout)',
+        hrA: '1. Provjerite radi li vam internet bez VPN-a.\n2. Isključite Wi-Fi na 10 sekundi ili testirajte putem mobilnog hotspota (neki kućni routeri blokiraju IPSec promet).\n3. Ponovno pokrenite VPN klijent i potvrdite 2FA zahtjev na mobitelu.',
+        deQ: 'VPN meldet Verbindungsfehler (Error 809 / Timeout)',
+        deA: '1. Prüfen Sie, ob Ihre Internetverbindung ohne VPN funktioniert.\n2. Starten Sie das WLAN neu oder testen Sie über einen mobilen Hotspot.\n3. Starten Sie den VPN-Client neu und bestätigen Sie die 2FA-Anfrage.'
+      },
+      {
+        tag: '💻 GAMING PC',
+        hrQ: 'Iznenadni pad FPS-a i visoka temperatura GPU/CPU-a',
+        hrA: '1. Očistite otvore za ventilaciju od prašine i provjerite vrte li se svi ventilatori.\n2. Ažurirajte NVIDIA / AMD grafičke drivere (odaberite "Clean Installation").\n3. U Windows Power Options postavite plan napajanja na "High Performance".',
+        deQ: 'Plötzliche FPS-Drops und hohe GPU/CPU-Temperatur',
+        deA: '1. Reinigen Sie die Lüftungsschlitze von Staub und prüfen Sie alle Lüfter.\n2. Aktualisieren Sie die NVIDIA / AMD Grafiktreiber ("Neuinstallation").\n3. Stellen Sie unter Windows den Energiesparplan auf "Höchstleistung".'
+      },
+      {
+        tag: '🔐 2FA / RAČUNI',
+        hrQ: 'Promijenio sam mobitel i nemam pristup 2FA kodovima',
+        hrA: 'Iz sigurnosnih razloga 2FA reset može napraviti samo ovlašteni IT administrator. Otvorite ticket pod kategorijom "Računi i sigurnost" i navedite svoj e-mail kako bismo vam poslali novi QR kod.',
+        deQ: 'Neues Smartphone und kein Zugriff mehr auf 2FA-Codes',
+        deA: 'Aus Sicherheitsgründen kann ein 2FA-Reset nur durch einen IT-Administrator durchgeführt werden. Erstellen Sie ein Ticket unter "Konten & Sicherheit", damit wir Ihnen einen neuen QR-Code senden.'
+      }
+    ];
+
+    const TERMS_ARTICLES = [
+      {
+        hrTitle: 'O nama (About Us — NEXUS IT Support)',
+        hrBody: 'NEXUS IT Support je centralizirani helpdesk i ticket sustav namijenjen brzoj dijagnostici, praćenju i rješavanju tehničkih problema za kućne, gaming i poslovne korisnike.',
+        deTitle: 'Über uns (About Us — NEXUS IT Support)',
+        deBody: 'NEXUS IT Support ist ein zentralisiertes Helpdesk- und Ticketsystem für die schnelle Diagnose, Nachverfolgung und Lösung technischer Probleme für Privat-, Gaming- und Geschäftskunden.'
+      },
+      {
+        hrTitle: 'Članak 1. — Prihvaćanje uvjeta',
+        hrBody: 'Pristupom portalu, registracijom računa ili slanjem prijave korisnik potvrđuje da je pročitao i u cijelosti prihvatio sve članke ovih pravila korištenja.',
+        deTitle: 'Artikel 1 — Annahme der Bedingungen',
+        deBody: 'Durch den Zugriff auf das Portal, die Registrierung eines Kontos oder das Absenden eines Tickets bestätigt der Nutzer, alle Artikel dieser Nutzungsbedingungen vollständig akzeptiert zu haben.'
+      },
+      {
+        hrTitle: 'Članak 2. — Točnost prijavljenih podataka',
+        hrBody: 'Korisnik se obvezuje navesti istinite kontakt podatke te jasan i detaljan opis tehničkog problema kako bi IT podrška mogla učinkovito reagirati.',
+        deTitle: 'Artikel 2 — Richtigkeit der Angaben',
+        deBody: 'Der Nutzer verpflichtet sich, wahrheitsgemäße Kontaktdaten sowie eine klare Beschreibung des technischen Problems anzugeben.'
+      },
+      {
+        hrTitle: 'Članak 3. — Zaštita privatnosti i podataka (GDPR)',
+        hrBody: 'Svi podaci i priložene snimke zaslona koriste se isključivo u svrhu rješavanja prijavljenog tehničkog zahtjeva i nisu dostupni neovlaštenim osobama.',
+        deTitle: 'Artikel 3 — Datenschutz (DSGVO)',
+        deBody: 'Alle Daten und angehängten Screenshots werden ausschließlich zur Bearbeitung der gemeldeten technischen Anfrage verwendet.'
+      },
+      {
+        hrTitle: 'Članak 4. — Sigurnost korisničkog računa',
+        hrBody: 'Korisnik je dužan čuvati tajnost svoje lozinke i ne dijeliti pristupne podatke s trećim osobama. IT podrška nikada neće tražiti vašu osobnu lozinku.',
+        deTitle: 'Artikel 4 — Kontosicherheit',
+        deBody: 'Der Nutzer ist verpflichtet, sein Passwort geheim zu halten. Der IT-Support wird Sie niemals nach Ihrem persönlichen Passwort fragen.'
+      },
+      {
+        hrTitle: 'Članak 5. — Prioriteti i vrijeme odziva',
+        hrBody: 'Prijave se obrađuju prema razini hitnosti (Kritična, Visoka, Srednja, Niska). Kritični prekidi sustava imaju najviši prioritet obrade.',
+        deTitle: 'Artikel 5 — Prioritäten und Reaktionszeiten',
+        deBody: 'Anfragen werden nach Dringlichkeitsstufe (Kritisch, Hoch, Mittel, Niedrig) bearbeitet. Kritische Systemausfälle haben höchste Priorität.'
+      },
+      {
+        hrTitle: 'Članak 6. — Prilozi i snimke zaslona (maks. 5 MB)',
+        hrBody: 'Dopušteno je prilaganje isključivo relevantnih slika grešaka (PNG, JPG, WEBP do 5 MB) koje ne sadrže osjetljive bankovne ili osobne dokumente.',
+        deTitle: 'Artikel 6 — Anhänge und Screenshots (max. 5 MB)',
+        deBody: 'Es dürfen nur relevante Fehlerbilder (PNG, JPG, WEBP bis 5 MB) hochgeladen werden, die keine sensiblen Finanz- oder Ausweisdokumente enthalten.'
+      },
+      {
+        hrTitle: 'Članak 7. — Komunikacija unutar ticketa',
+        hrBody: 'Sva dodatna pitanja i rješenja odvijaju se unutar otvorenog ticketa. Komunikacija mora biti pristojna i konstruktivna.',
+        deTitle: 'Artikel 7 — Kommunikation im Ticket',
+        deBody: 'Alle Rückfragen und Lösungen erfolgen innerhalb des jeweiligen Tickets. Die Kommunikation muss respektvoll und konstruktiv sein.'
+      },
+      {
+        hrTitle: 'Članak 8. — Zatvaranje i ponovno otvaranje prijave',
+        hrBody: 'Nakon što IT podrška označi ticket kao Riješen, korisnik može ocijeniti uslugu. Ako se isti problem ponovi, korisnik može poslati novu poruku unutar ticketa.',
+        deTitle: 'Artikel 8 — Schließen und Wiedereröffnen von Tickets',
+        deBody: 'Sobald ein Ticket als Gelöst markiert wurde, kann der Nutzer den Support bewerten. Tritt das Problem erneut auf, kann der Nutzer direkt im Ticket antworten.'
+      },
+      {
+        hrTitle: 'Članak 9. — Zabrana zlouporabe sustava',
+        hrBody: 'Zabranjeno je slanje lažnih prijava, spama ili pokušaj neovlaštenog pristupa administratorskim funkcijama sustava.',
+        deTitle: 'Artikel 9 — Verbot des Systemmissbrauchs',
+        deBody: 'Das Senden von Falschmeldungen, Spam oder der Versuch eines unbefugten Zugriffs auf Administratorfunktionen ist strengstens untersagt.'
+      },
+      {
+        hrTitle: 'Članak 10. — Beta verzija i izmjene uvjeta',
+        hrBody: 'Sustav se trenutačno nalazi u aktivnoj Beta fazi razvoja. Administrator zadržava pravo nadogradnje funkcionalnosti i izmjene ovih uvjeta uz obavijest na portalu.',
+        deTitle: 'Artikel 10 — Beta-Version und Änderungen',
+        deBody: 'Das System befindet sich derzeit in der aktiven Beta-Entwicklungsphase. Der Administrator behält sich das Recht vor, Funktionen zu aktualisieren und diese Bedingungen anzupassen.'
+      }
+    ];
+
+    const URGENCY_LABELS = [
+      { hr: 'Niska', de: 'Niedrig', btnHr: '🟢 Niska', btnDe: '🟢 Niedrig' },
+      { hr: 'Srednja', de: 'Mittel', btnHr: '🟡 Srednja', btnDe: '🟡 Mittel' },
+      { hr: 'Visoka', de: 'Hoch', btnHr: '🟠 Visoka', btnDe: '🟠 Hoch' },
+      { hr: 'Kritična', de: 'Kritisch', btnHr: '🔴 Kritična', btnDe: '🔴 Kritisch' }
+    ];
+
+    const LOCATION_LABELS = [
+      { hr: 'Ured / Poslovnica', de: 'Büro / Filiale', btnHr: '🏢 Ured / Poslovnica', btnDe: '🏢 Büro / Filiale' },
+      { hr: 'Rad od kuće / Dom', de: 'Homeoffice / Zuhause', btnHr: '🏠 Rad od kuće / Dom', btnDe: '🏠 Homeoffice / Zuhause' },
+      { hr: 'Na terenu / Put', de: 'Außendienst / Unterwegs', btnHr: '✈️ Na terenu / Put', btnDe: '✈️ Außendienst / Unterwegs' }
+    ];
+
+    const CANNED_REPLIES = [
+      {
+        hr: 'Pozdrav! Molimo vas da u potpunosti ponovno pokrenete uređaj i mrežni router (isključite iz struje na 30 sekundi), zatim provjerite ponavlja li se problem.',
+        de: 'Hallo! Bitte starten Sie Ihr Gerät und den WLAN-Router vollständig neu (30 Sekunden vom Strom trennen) und prüfen Sie, ob das Problem weiterhin besteht.'
+      },
+      {
+        hr: 'Pozdrav! Kako bismo brže riješili slučaj, molimo vas da nam pošaljete točan kod greške ili opišete što se pojavljuje na zaslonu.',
+        de: 'Hallo! Um den Fall schneller zu lösen, teilen Sie uns bitte den genauen Fehlercode oder die genaue Meldung auf dem Bildschirm mit.'
+      },
+      {
+        hr: 'Vaš zahtjev je uspješno obrađen i problem je riješen. Ako budete trebali dodatnu pomoć, slobodno se javite!',
+        de: 'Ihre Anfrage wurde erfolgreich bearbeitet und das Problem ist behoben. Falls Sie weitere Hilfe benötigen, melden Sie sich gerne!'
+      }
+    ];
+
+    // =========================================================
+    // 3. POMOĆNE FUNKCIJE ZA POHRANU, FIREBASE I TOAST
+    // =========================================================
+    function showToast(msg) {
+      const box = document.getElementById('toast-box');
+      box.textContent = msg;
+      box.classList.remove('hidden');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => {
+        box.classList.add('hidden');
+      }, 3600);
+    }
+
+    function getTickets() {
+      if (cloudReady && cloudTicketsCache.length > 0) {
+        return [...cloudTicketsCache];
+      }
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY_TICKETS);
+        return raw ? JSON.parse(raw) : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function saveTickets(list) {
+      if (cloudReady) {
+        cloudTicketsCache = [...list];
+      }
+      try {
+        localStorage.setItem(STORAGE_KEY_TICKETS, JSON.stringify(list));
+      } catch (e) {}
+    }
+
+    async function syncTicketToCloud(ticketObj) {
+      if (!cloudReady || !db) return;
+      try {
+        const docId = ticketObj.id.replace('#', '');
+        await db.collection('tickets').doc(docId).set({
+          ...ticketObj,
+          updatedAtMs: Date.now()
+        });
+      } catch (err) {
+        console.error('Firestore ticket sync error:', err);
+      }
+    }
+
+    function getUsers() {
+      if (cloudReady && cloudUsersCache.length > 0) {
+        return [...cloudUsersCache];
+      }
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY_USERS);
+        return raw ? JSON.parse(raw) : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function saveUsers(users) {
+      if (cloudReady) {
+        cloudUsersCache = [...users];
+      }
+      try {
+        localStorage.setItem(STORAGE_KEY_USERS, JSON.stringify(users));
+      } catch (e) {}
+    }
+
+    async function syncUserToCloud(userObj) {
+      if (!cloudReady || !db) return;
+      try {
+        const safeId = userObj.email.toLowerCase().replace(/[^a-z0-9]/g, '_');
+        await db.collection('users').doc(safeId).set(userObj);
+      } catch (err) {
+        console.error('Firestore user sync error:', err);
+      }
+    }
+
+    function initRealtimeCloudListeners() {
+      if (!cloudReady || !db) return;
+      const syncPill = document.getElementById('cloud-sync-pill');
+
+      db.collection('users').onSnapshot(
+        (snap) => {
+          const arr = [];
+          snap.forEach(doc => arr.push(doc.data()));
+          cloudUsersCache = arr;
+          try { localStorage.setItem(STORAGE_KEY_USERS, JSON.stringify(arr)); } catch (e) {}
+          if (state.user?.role === 'admin' && state.activeView === 'tickets') {
+            renderTicketsList();
+          }
+        },
+        (err) => {
+          console.warn('Users listener error:', err);
+        }
+      );
+
+      db.collection('tickets').orderBy('updatedAtMs', 'desc').onSnapshot(
+        (snap) => {
+          const arr = [];
+          snap.forEach(doc => arr.push(doc.data()));
+          cloudTicketsCache = arr;
+          try { localStorage.setItem(STORAGE_KEY_TICKETS, JSON.stringify(arr)); } catch (e) {}
+          updateTicketsBadge();
+          if (state.activeView === 'tickets') {
+            renderTicketsList();
+          }
+          if (state.activeModalTicketId) {
+            const modalOpen = !document.getElementById('ticket-detail-modal').classList.contains('hidden');
+            if (modalOpen) {
+              openTicketModal(state.activeModalTicketId, true);
+            }
+          }
+          if (syncPill) {
+            syncPill.textContent = '🟢 LIVE DB';
+          }
+        },
+        (err) => {
+          console.warn('Tickets listener error:', err);
+          if (syncPill) {
+            syncPill.textContent = '🟡 LOCAL';
+          }
+        }
+      );
+    }
+
+    // =========================================================
+    // 4. LOKALIZACIJA (HRVATSKI / NJEMAČKI - POTPUNI PRIJEVOD)
+    // =========================================================
+    function setLanguage(lang) {
+      state.lang = lang;
+      const isDe = lang === 'de';
+      document.documentElement.lang = lang;
+
+      // Aktivni gumbi jezika
+      document.getElementById('lang-btn-hr').className = !isDe
+        ? 'px-2 py-1 rounded-lg text-[11px] font-bold bg-cyan-500 text-slate-950 transition cursor-pointer'
+        : 'px-2 py-1 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white transition cursor-pointer';
+      document.getElementById('lang-btn-de').className = isDe
+        ? 'px-2 py-1 rounded-lg text-[11px] font-bold bg-cyan-500 text-slate-950 transition cursor-pointer'
+        : 'px-2 py-1 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white transition cursor-pointer';
+
+      // Pokretna traka i zaglavlje
+      document.getElementById('beta-banner-text').textContent = isDe
+        ? '⚠️ BETA-VERSION IN ENTWICKLUNG — Das System wird aktiv erweitert und getestet • Alle Daten dienen Testzwecken ⚠️'
+        : '⚠️ BETA VERZIJA U RAZVOJU — Sustav se aktivno nadograđuje i testira • Svi podaci služe za testiranje funkcionalnosti ⚠️';
+
+      document.getElementById('hdr-subtitle').textContent = isDe ? 'Helpdesk & Ticketsystem' : 'Helpdesk & Ticket Sustav';
+      document.getElementById('nav-wizard').textContent = isDe ? '+ Neues Ticket' : '+ Novi Ticket';
+      document.getElementById('nav-tickets-label').textContent = state.user?.role === 'admin'
+        ? (isDe ? 'Alle Tickets (IT)' : 'Svi Ticketi (IT)')
+        : (isDe ? 'Meine Tickets' : 'Moji Ticketi');
+      document.getElementById('btn-about-us').textContent = isDe ? 'ℹ️ Über uns' : 'ℹ️ About Us';
+      document.getElementById('btn-logout').textContent = isDe ? 'Abmelden' : 'Odjava';
+
+      if (state.user) {
+        document.getElementById('hdr-user-role').textContent = state.user.role === 'admin'
+          ? (isDe ? 'IT DEVELOPER / ADMIN' : 'IT DEVELOPER / ADMIN')
+          : (isDe ? 'NUTZER' : 'KORISNIK');
+      }
+
+      // Zaključani ekran
+      document.getElementById('locked-title').textContent = isDe ? 'Zugriff auf die Anwendung gesperrt' : 'Pristup aplikaciji je zaključan';
+      document.getElementById('locked-desc').textContent = isDe
+        ? 'Um das NEXUS IT Support Portal zu nutzen, ein Konto zu registrieren und Tickets zu senden, müssen Sie die Nutzungsbedingungen (Über uns & Artikel 1–10) lesen und akzeptieren.'
+        : 'Za korištenje NEXUS IT Support portala, registraciju korisničkog računa i slanje prijava, obvezno je pročitati i prihvatiti pravila korištenja (About Us & Članci 1.–10.).';
+      document.getElementById('locked-btn').textContent = isDe ? '📜 Regeln öffnen und Bedingungen akzeptieren' : '📜 Otvori pravila i prihvati uvjete';
+
+      // Auth ekran
+      document.getElementById('auth-badge').textContent = isDe ? 'SICHERER SYSTEMZUGANG' : 'SIGURAN PRISTUP SUSTAVU';
+      document.getElementById('auth-main-title').textContent = isDe ? 'Willkommen beim NEXUS IT Support' : 'Dobrodošli u NEXUS IT Support';
+      document.getElementById('auth-main-sub').textContent = isDe
+        ? 'Melden Sie sich mit Ihrem Konto an, registrieren Sie ein neues Konto oder wechseln Sie zum IT-Support.'
+        : 'Prijavite se postojećim računom, registrirajte novi račun ili uđite kao IT podrška.';
+
+      document.getElementById('tab-auth-login').textContent = isDe ? '🔑 Anmeldung' : '🔑 Prijava';
+      document.getElementById('tab-auth-register').textContent = isDe ? '📝 Registrierung' : '📝 Registracija';
+      document.getElementById('tab-auth-admin').textContent = isDe ? '🛡️ IT-Support' : '🛡️ IT Podrška';
+
+      document.getElementById('lbl-ul-email').textContent = isDe ? 'E-Mail-Adresse' : 'E-mail adresa';
+      document.getElementById('ul-email').placeholder = isDe ? 'vorname.nachname@firma.de' : 'ime.prezime@tvrtka.hr';
+      document.getElementById('lbl-ul-pass').textContent = isDe ? 'Passwort' : 'Lozinka';
+      document.getElementById('btn-ul-submit').textContent = isDe ? 'Im Portal anmelden →' : 'Prijavi se u portal →';
+      document.getElementById('demo-hint-text').innerHTML = isDe
+        ? 'Noch kein Konto? Klicken Sie oben auf <strong class="text-cyan-300">Registrierung</strong>.'
+        : 'Nemate račun? Kliknite karticu <strong class="text-cyan-300">Registracija</strong> iznad.';
+
+      document.getElementById('lbl-reg-name').textContent = isDe ? 'Vor- und Nachname' : 'Ime i prezime';
+      document.getElementById('reg-name').placeholder = isDe ? 'Max Mustermann' : 'Ivan Horvat';
+      document.getElementById('lbl-reg-email').textContent = isDe ? 'E-Mail-Adresse' : 'E-mail adresa';
+      document.getElementById('reg-email').placeholder = isDe ? 'vorname.nachname@firma.de' : 'ime.prezime@tvrtka.hr';
+      document.getElementById('lbl-reg-dept').textContent = isDe ? 'Abteilung / Nutzerprofil' : 'Odjel / Profil korisnika';
+      document.getElementById('lbl-reg-pass').textContent = isDe ? 'Passwort (mind. 4 Zeichen)' : 'Lozinka (min. 4 znaka)';
+      document.getElementById('btn-reg-submit').textContent = isDe ? 'Konto registrieren und fortfahren →' : 'Registriraj račun i nastavi →';
+
+      const regDept = document.getElementById('reg-dept');
+      if (regDept && regDept.options.length >= 5) {
+        regDept.options[0].text = isDe ? 'Allgemeiner Nutzer / Privatnutzer' : 'Opći korisnik / Kućni korisnik';
+        regDept.options[1].text = isDe ? 'Gaming & Konsolen-Spieler' : 'Gaming & Konzole igrač';
+        regDept.options[2].text = isDe ? 'Büro und Verwaltung' : 'Ured i administracija';
+        regDept.options[3].text = isDe ? 'Vertrieb und Kundenservice' : 'Prodaja i korisnička služba';
+        regDept.options[4].text = isDe ? 'Finanzen und Buchhaltung' : 'Financije i računovodstvo';
+      }
+
+      document.getElementById('admin-box-info').textContent = isDe
+        ? '🛡️ Zugang ausschließlich für autorisierte IT-Administratoren und Systementwickler reserviert.'
+        : '🛡️ Pristup rezerviran isključivo za ovlaštene IT administratore i developere sustava.';
+      document.getElementById('lbl-admin-pass').textContent = isDe ? 'Administrator-Passwort' : 'Administratorska lozinka';
+      document.getElementById('btn-admin-submit').textContent = isDe ? 'IT-Admin-Konsole entsperren →' : 'Otključaj IT Admin konzolu →';
+
+      // Čarobnjak
+      document.getElementById('s1-heading').textContent = isDe ? 'Wobei benötigen Sie heute Hilfe?' : 'S čime trebate pomoć danas?';
+      document.getElementById('s1-sub').textContent = isDe
+        ? 'Wählen Sie den Bereich aus, der Ihr technisches Problem am besten beschreibt.'
+        : 'Odaberite područje koje najbolje opisuje vaš tehnički problem.';
+      document.getElementById('s2-heading').textContent = isDe ? 'Wählen Sie das System oder Gerät' : 'Odaberite specifični sustav ili uređaj';
+      document.getElementById('btn-back-1').textContent = isDe ? '← Zurück' : '← Natrag';
+      document.getElementById('s3-heading').textContent = isDe ? 'Problem beschreiben & Bild anhängen' : 'Opišite problem i priložite sliku';
+      document.getElementById('btn-back-2').textContent = isDe ? '← Zurück' : '← Natrag';
+
+      document.getElementById('lbl-urgency').textContent = isDe ? 'Dringlichkeitsstufe' : 'Razina hitnosti';
+      URGENCY_LABELS.forEach((u, idx) => {
+        const el = document.getElementById(`urg-btn-${idx}`);
+        if (el) el.textContent = isDe ? u.btnDe : u.btnHr;
+      });
+      state.selectedUrgency = isDe ? URGENCY_LABELS[state.selectedUrgencyIdx].de : URGENCY_LABELS[state.selectedUrgencyIdx].hr;
+
+      document.getElementById('lbl-location').textContent = isDe ? 'Arbeits- / Gerätestandort' : 'Lokacija rada / uređaja';
+      LOCATION_LABELS.forEach((l, idx) => {
+        const el = document.getElementById(`loc-btn-${idx}`);
+        if (el) el.textContent = isDe ? l.btnDe : l.btnHr;
+      });
+      state.selectedLocation = isDe ? LOCATION_LABELS[state.selectedLocationIdx].de : LOCATION_LABELS[state.selectedLocationIdx].hr;
+
+      document.getElementById('lbl-ticket-subject').textContent = isDe ? 'Kurzer Betreff des Problems *' : 'Kratki naslov problema *';
+      document.getElementById('ticket-subject').placeholder = isDe
+        ? 'z.B. PS5 zeigt Fehler CE-108255-1 beim Starten eines Spiels'
+        : 'Npr. PS5 izbacuje grešku CE-108255-1 pri pokretanju igre';
+      document.getElementById('lbl-ticket-desc').textContent = isDe ? 'Detaillierte Problembeschreibung *' : 'Detaljan opis problema *';
+      document.getElementById('ticket-description').placeholder = isDe
+        ? 'Beschreiben Sie, was passiert, wann das Problem begonnen hat und was Sie bereits versucht haben...'
+        : 'Opišite što se događa, kada je problem počeo i što ste već pokušali...';
+      document.getElementById('lbl-ticket-errcode').textContent = isDe ? 'Fehlercode (optional)' : 'Kod greške (opcionalno)';
+      document.getElementById('lbl-ticket-attach').textContent = isDe ? 'Screenshot (max. 5 MB, optional)' : 'Snimka zaslona (maks. 5 MB, opcionalno)';
+      if (!state.attachmentName) {
+        document.getElementById('attachment-label').textContent = isDe
+          ? 'Bild bis 5 MB auswählen (.png, .jpg, .webp)'
+          : 'Odaberite sliku do 5 MB (.png, .jpg, .webp)';
+      }
+      document.getElementById('btn-step3-next').textContent = isDe ? 'Ticket vor dem Senden prüfen →' : 'Pregledaj ticket prije slanja →';
+
+      // Korak 4 & 5
+      document.getElementById('s4-badge').textContent = isDe ? 'ABSCHLUSSÜBERSICHT' : 'ZAVRŠNI PREGLED';
+      document.getElementById('s4-heading').textContent = isDe ? 'Angaben vor dem Senden prüfen' : 'Provjerite podatke prije slanja';
+      document.getElementById('btn-back-3').textContent = isDe ? '← Bearbeiten' : '← Uredi opis';
+      document.getElementById('sum-lbl-id').textContent = isDe ? 'Ticket-Code' : 'Kod prijave';
+      document.getElementById('sum-lbl-user').textContent = isDe ? 'Absender' : 'Podnositelj';
+      document.getElementById('sum-lbl-cat').textContent = isDe ? 'Kategorie / System' : 'Kategorija / Sustav';
+      document.getElementById('sum-lbl-urg').textContent = isDe ? 'Dringlichkeit & Standort' : 'Hitnost i lokacija';
+      document.getElementById('sum-lbl-subject').textContent = isDe ? 'BETREFF UND PROBLEMBESCHREIBUNG' : 'PREDMET I OPIS PROBLEMA';
+      document.getElementById('btn-submit-ticket').textContent = isDe ? '🚀 Ticket an IT-Support senden' : '🚀 Pošalji ticket IT podršci';
+
+      document.getElementById('s5-heading').textContent = isDe ? 'Ticket erfolgreich gesendet!' : 'Ticket je uspješno poslan!';
+      document.getElementById('s5-desc').textContent = isDe
+        ? 'Ihre Anfrage wurde erfasst und dem IT-Team zugewiesen. Status und Antworten finden Sie unter Meine Tickets.'
+        : 'Vaša prijava je zaprimljena i dodijeljena IT timu. Status i odgovore možete pratiti u kartici Moji Ticketi.';
+      document.getElementById('s5-code-lbl').textContent = isDe ? 'Ihr Referenzcode:' : 'Vaš referentni kod prijave:';
+      document.getElementById('btn-go-tickets').textContent = isDe ? '📋 Meine Tickets öffnen' : '📋 Otvori Moje Tickete';
+      document.getElementById('btn-new-another').textContent = isDe ? '+ Neues Problem melden' : '+ Prijavi novi problem';
+
+      // Popis ticketa & Admin KPI
+      document.getElementById('btn-tickets-new').textContent = isDe ? '+ Neues Ticket' : '+ Novi Ticket';
+      document.getElementById('kpi-lbl-total').textContent = isDe ? 'Tickets gesamt' : 'Ukupno ticketa';
+      document.getElementById('kpi-lbl-pending').textContent = isDe ? 'Wartend / Offen' : 'Na čekanju / U obradi';
+      document.getElementById('kpi-lbl-resolved').textContent = isDe ? 'Gelöst' : 'Riješeno';
+      document.getElementById('kpi-lbl-rating').textContent = isDe ? 'Durchschnittsbewertung' : 'Prosječna ocjena';
+      document.getElementById('kpi-lbl-users').textContent = isDe ? 'Registrierte Nutzer' : 'Registrirani korisnici';
+      document.getElementById('admin-users-heading').textContent = isDe ? '👥 Registrierte Nutzer im System' : '👥 Registrirani korisnici u sustavu';
+      document.getElementById('admin-code-search').placeholder = isDe
+        ? 'IT-Developer-Suche: Ticket-Code (z.B. SUP-2026-819), Name oder E-Mail eingeben...'
+        : 'IT Developer tražilica: upišite kod ticketa (npr. SUP-2026-819 ili 819), ime ili e-mail...';
+      document.getElementById('admin-search-hint').textContent = isDe ? 'Enter = öffnen' : 'Enter = otvori';
+
+      document.getElementById('flt-ALL').textContent = isDe ? 'Alle' : 'Svi';
+      document.getElementById('flt-PENDING').textContent = isDe ? '⏳ Wartend' : '⏳ Na čekanju';
+      document.getElementById('flt-OPEN').textContent = isDe ? '🔧 Ungelöst' : '🔧 Nije riješeno';
+      document.getElementById('flt-RESOLVED').textContent = isDe ? '✅ Gelöst' : '✅ Riješeno';
+
+      // FAQ
+      document.getElementById('faq-page-title').textContent = isDe ? 'Häufige Fragen & schnelle Lösungen' : 'Česta pitanja i brza rješenja';
+      document.getElementById('faq-page-sub').textContent = isDe
+        ? 'Probieren Sie diese geprüften Schritte aus, bevor Sie ein neues Ticket eröffnen.'
+        : 'Isprobajte ove provjerene korake prije otvaranja novog ticketa.';
+
+      // Modal ticketa
+      document.getElementById('md-lbl-cat').textContent = isDe ? 'Thema' : 'Tema';
+      document.getElementById('md-lbl-sys').textContent = isDe ? 'System' : 'Sustav';
+      document.getElementById('md-lbl-urg').textContent = isDe ? 'Dringlichkeit' : 'Hitnost';
+      document.getElementById('md-lbl-date').textContent = isDe ? 'Erstellt' : 'Kreirano';
+      document.getElementById('md-status-title').textContent = isDe ? 'Ticket-Status ändern:' : 'Promjena statusa ticketa:';
+      document.getElementById('md-status-auto').textContent = isDe ? 'Automatisch + manuell' : 'Automatski + ručno';
+      document.getElementById('btn-st-pending').textContent = isDe ? '⏳ Wartend' : '⏳ Na čekanju';
+      document.getElementById('btn-st-open').textContent = isDe ? '🔧 Ungelöst' : '🔧 Nije riješeno';
+      document.getElementById('btn-st-resolved').textContent = isDe ? '✅ Gelöst' : '✅ Riješeno';
+      document.getElementById('md-rating-prompt').textContent = isDe ? '⭐ Bewerten Sie den IT-Support:' : '⭐ Ocijenite kvalitetu IT podrške:';
+      document.getElementById('lbl-canned').textContent = isDe ? 'Schnellantwort:' : 'Brzi odgovor:';
+      document.getElementById('can-btn-0').textContent = isDe ? '🔄 Gerät neu starten' : '🔄 Restart uređaja';
+      document.getElementById('can-btn-1').textContent = isDe ? '📸 Fehlercode anfordern' : '📸 Zatraži snimku';
+      document.getElementById('can-btn-2').textContent = isDe ? '✅ Gelöst' : '✅ Riješeno';
+      document.getElementById('lbl-resolve-chk').textContent = isDe ? 'Nach dem Senden sofort als Gelöst markieren' : 'Odmah označi kao Riješeno nakon slanja';
+      document.getElementById('lbl-internal-chk').textContent = isDe ? '🔒 Interne IT-Notiz (für Nutzer unsichtbar)' : '🔒 Interna IT bilješka (korisnik ne vidi)';
+      document.getElementById('modal-reply-input').placeholder = isDe ? 'Antwort oder weitere Informationen eingeben...' : 'Napišite odgovor ili dodatne informacije...';
+      document.getElementById('btn-send-reply').textContent = isDe ? 'Senden' : 'Pošalji';
+
+      // Terms modal
+      document.getElementById('terms-modal-title').textContent = isDe
+        ? 'Über uns & Nutzungsbedingungen (Artikel 1–10)'
+        : 'About Us & Uvjeti korištenja (Članci 1.–10.)';
+      document.getElementById('btn-terms-decline').textContent = isDe ? '✕ Ablehnen' : '✕ Ne prihvaćam';
+      document.getElementById('btn-terms-accept').textContent = isDe ? '✓ Alle Artikel akzeptieren und fortfahren' : '✓ Prihvaćam sve članke i nastavljam';
+
+      renderTermsArticles();
+      renderCategories();
+      if (state.selectedCategory) {
+        renderSystems(state.selectedCategory);
+      }
+      renderFaqList();
+      updateWizardHeader();
+      if (state.activeView === 'tickets') {
+        renderTicketsList();
+      }
+    }
+
+    // =========================================================
+    // 5. ABOUT US & UVJETI KORIŠTENJA (ČLANCI 1. - 10.)
+    // =========================================================
+    function renderTermsArticles() {
+      const container = document.getElementById('terms-content-body');
+      const isDe = state.lang === 'de';
+      container.innerHTML = TERMS_ARTICLES.map(art => `
+        <div class="p-3.5 rounded-2xl bg-slate-900/80 border border-white/10">
+          <h4 class="font-bold text-cyan-300 text-xs sm:text-sm mb-1">${isDe ? art.deTitle : art.hrTitle}</h4>
+          <p class="text-slate-300 text-xs leading-relaxed">${isDe ? art.deBody : art.hrBody}</p>
+        </div>
+      `).join('');
+    }
+
+    function openTermsModal(mandatory = false) {
+      state.termsMandatoryMode = mandatory;
+      renderTermsArticles();
+      document.getElementById('terms-modal').classList.remove('hidden');
+    }
+
+    function acceptTerms() {
+      state.termsAccepted = true;
+      try {
+        localStorage.setItem(STORAGE_KEY_TERMS, 'true');
+      } catch (e) {}
+      document.getElementById('terms-modal').classList.add('hidden');
+      showToast(state.lang === 'de' ? '✅ Bedingungen akzeptiert. Willkommen!' : '✅ Uvjeti korištenja su prihvaćeni. Dobrodošli!');
+      if (!state.user) {
+        switchView('auth');
+      }
+    }
+
+    function declineTerms() {
+      state.termsAccepted = false;
+      try {
+        localStorage.removeItem(STORAGE_KEY_TERMS);
+      } catch (e) {}
+      document.getElementById('terms-modal').classList.add('hidden');
+      state.user = null;
+      document.getElementById('main-nav').classList.add('hidden');
+      document.getElementById('user-pill').classList.add('hidden');
+      switchView('locked');
+      showToast(state.lang === 'de'
+        ? '🔒 Ohne Zustimmung zu den Regeln ist der Zugang gesperrt.'
+        : '🔒 Bez prihvaćanja pravila pristup aplikaciji je onemogućen.');
+    }
+
+    // =========================================================
+    // 6. PRIJAVA, REGISTRACIJA I ODJAVA
+    // =========================================================
+    function switchAuthTab(tab) {
+      const tabs = ['login', 'register', 'admin'];
+      tabs.forEach(t => {
+        const btn = document.getElementById(`tab-auth-${t}`);
+        btn.className = t === tab
+          ? 'py-2.5 px-2 rounded-xl text-xs font-bold transition bg-cyan-500 text-slate-950 cursor-pointer'
+          : 'py-2.5 px-2 rounded-xl text-xs font-bold transition text-slate-300 hover:text-white cursor-pointer';
+      });
+      document.getElementById('form-user-login').classList.toggle('hidden', tab !== 'login');
+      document.getElementById('form-user-register').classList.toggle('hidden', tab !== 'register');
+      document.getElementById('form-admin-login').classList.toggle('hidden', tab !== 'admin');
+    }
+
+    function handleUserRegister(e) {
+      e.preventDefault();
+      if (!state.termsAccepted) {
+        openTermsModal(true);
+        return;
+      }
+      const name = document.getElementById('reg-name').value.trim();
+      const email = document.getElementById('reg-email').value.trim().toLowerCase();
+      const dept = document.getElementById('reg-dept').value;
+      const pass = document.getElementById('reg-pass').value;
+
+      if (!name || !email || pass.length < 4) return;
+      const users = getUsers();
+      if (users.some(u => u.email === email)) {
+        showToast(state.lang === 'de' ? '⚠️ Diese E-Mail ist bereits registriert.' : '⚠️ Ova e-mail adresa je već registrirana.');
+        return;
+      }
+      const registeredAt = new Date().toLocaleString('hr-HR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      const newUser = { name, email, dept, pass, role: 'user', registeredAt };
+      users.push(newUser);
+      saveUsers(users);
+      syncUserToCloud(newUser);
+
+      completeLogin(newUser);
+      showToast(state.lang === 'de' ? `🎉 Konto für ${name} erstellt!` : `🎉 Račun za ${name} je uspješno kreiran!`);
+    }
+
+    function handleUserLogin(e) {
+      e.preventDefault();
+      if (!state.termsAccepted) {
+        openTermsModal(true);
+        return;
+      }
+      const email = document.getElementById('ul-email').value.trim().toLowerCase();
+      const pass = document.getElementById('ul-pass').value;
+      const users = getUsers();
+      const found = users.find(u => u.email === email && u.pass === pass);
+      if (!found) {
+        showToast(state.lang === 'de'
+          ? '❌ Falsche E-Mail oder Passwort. Bitte registrieren Sie sich zuerst.'
+          : '❌ Pogrešan e-mail ili lozinka. Registrirajte račun ako ga još nemate.');
+        return;
+      }
+      completeLogin(found);
+      showToast(state.lang === 'de' ? `👋 Willkommen zurück, ${found.name}!` : `👋 Dobrodošli natrag, ${found.name}!`);
+    }
+
+    function handleAdminLogin(e) {
+      e.preventDefault();
+      if (!state.termsAccepted) {
+        openTermsModal(true);
+        return;
+      }
+      const pass = document.getElementById('admin-pass').value;
+      if (pass !== ADMIN_PASSWORD_SECRET) {
+        showToast(state.lang === 'de' ? '❌ Falsches Administrator-Passwort!' : '❌ Pogrešna administratorska lozinka!');
+        return;
+      }
+      completeLogin({
+        name: 'IT Developer / Admin',
+        email: 'admin@nexus-support.local',
+        dept: 'IT Infrastructure & Dev',
+        role: 'admin'
+      });
+      document.getElementById('admin-pass').value = '';
+      showToast(state.lang === 'de' ? '🛡️ IT-Admin-Konsole entsperrt!' : '🛡️ IT Admin konzola je otključana!');
+    }
+
+    function completeLogin(userObj) {
+      state.user = userObj;
+      document.getElementById('main-nav').classList.remove('hidden');
+      const pill = document.getElementById('user-pill');
+      pill.classList.remove('hidden');
+      pill.classList.add('flex');
+      document.getElementById('hdr-user-name').textContent = userObj.name;
+      document.getElementById('hdr-user-role').textContent = userObj.role === 'admin' ? 'IT DEVELOPER / ADMIN' : (state.lang === 'de' ? 'NUTZER' : 'KORISNIK');
+
+      setLanguage(state.lang);
+      updateTicketsBadge();
+
+      if (userObj.role === 'admin') {
+        switchView('tickets');
+      } else {
+        resetWizard();
+        switchView('wizard');
+      }
+    }
+
+    function logoutUser() {
+      state.user = null;
+      document.getElementById('main-nav').classList.add('hidden');
+      const pill = document.getElementById('user-pill');
+      pill.classList.add('hidden');
+      pill.classList.remove('flex');
+      switchView('auth');
+      showToast(state.lang === 'de' ? '👋 Erfolgreich abgemeldet.' : '👋 Uspješno ste se odjavili.');
+    }
+
+    // =========================================================
+    // 7. NAVIGACIJA POGLEDA
+    // =========================================================
+    function switchView(viewName) {
+      state.activeView = viewName;
+      ['locked', 'auth', 'wizard', 'tickets', 'faq'].forEach(v => {
+        document.getElementById(`view-${v}`).classList.toggle('hidden', v !== viewName);
+      });
+
+      const navBtns = ['wizard', 'tickets', 'faq'];
+      navBtns.forEach(n => {
+        const btn = document.getElementById(`nav-${n}`);
+        if (!btn) return;
+        btn.className = n === viewName
+          ? 'px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-cyan-500 text-slate-950 cursor-pointer flex items-center gap-1.5'
+          : 'px-3 py-1.5 rounded-lg text-xs font-semibold transition text-slate-300 hover:text-white cursor-pointer flex items-center gap-1.5';
+      });
+
+      if (viewName === 'tickets') {
+        renderTicketsList();
+      } else if (viewName === 'faq') {
+        renderFaqList();
+      }
+    }
+
+    // =========================================================
+    // 8. ČAROBNJAK ZA PRIJAVU PROBLEMA + PRILOG SLIKE DO 5 MB
+    // =========================================================
+    function renderCategories() {
+      const grid = document.getElementById('category-grid');
+      const isDe = state.lang === 'de';
+      grid.innerHTML = CATEGORIES.map(cat => {
+        const info = isDe ? cat.de : cat.hr;
+        return `
+          <button type="button" onclick="selectCategory('${cat.id}')" class="glass-card rounded-2xl p-4 text-left flex items-start gap-3.5 cursor-pointer group">
+            <div class="w-11 h-11 rounded-xl bg-cyan-500/10 border border-cyan-400/20 flex items-center justify-center text-2xl shrink-0 group-hover:scale-105 transition">
+              ${cat.icon}
+            </div>
+            <div>
+              <h3 class="font-bold text-white text-sm sm:text-base group-hover:text-cyan-300 transition">${info.title}</h3>
+              <p class="text-xs text-slate-400 mt-1 leading-relaxed">${info.desc}</p>
+            </div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function selectCategory(catId) {
+      const cat = CATEGORIES.find(c => c.id === catId);
+      if (!cat) return;
+      state.selectedCategory = cat;
+      renderSystems(cat);
+      goToStep(2);
+    }
+
+    function renderSystems(cat) {
+      const isDe = state.lang === 'de';
+      const catInfo = isDe ? cat.de : cat.hr;
+      document.getElementById('s2-cat-pill').textContent = `${cat.icon} ${catInfo.title}`;
+      const grid = document.getElementById('system-grid');
+      grid.innerHTML = cat.systems.map((sys, idx) => {
+        const label = isDe ? sys.de : sys.hr;
+        return `
+          <button type="button" onclick="selectSystem(${idx})" class="glass-card rounded-2xl p-4 text-left flex items-center justify-between gap-3 cursor-pointer group">
+            <span class="text-xs sm:text-sm font-semibold text-white group-hover:text-cyan-300 transition">${label}</span>
+            <span class="text-cyan-400 font-bold text-sm">→</span>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function selectSystem(sysIdx) {
+      if (!state.selectedCategory) return;
+      state.selectedSystem = state.selectedCategory.systems[sysIdx];
+      const isDe = state.lang === 'de';
+      const catTitle = isDe ? state.selectedCategory.de.title : state.selectedCategory.hr.title;
+      const sysTitle = isDe ? state.selectedSystem.de : state.selectedSystem.hr;
+      document.getElementById('s3-sys-pill').textContent = `${state.selectedCategory.icon} ${catTitle} • ${sysTitle}`;
+      goToStep(3);
+    }
+
+    function selectUrgency(idx) {
+      state.selectedUrgencyIdx = idx;
+      const isDe = state.lang === 'de';
+      state.selectedUrgency = isDe ? URGENCY_LABELS[idx].de : URGENCY_LABELS[idx].hr;
+      document.querySelectorAll('.urg-btn').forEach((btn, i) => {
+        btn.className = i === idx
+          ? 'urg-btn py-2.5 px-3 rounded-xl border border-cyan-400 bg-cyan-500/15 text-xs font-semibold text-cyan-200 cursor-pointer'
+          : 'urg-btn py-2.5 px-3 rounded-xl border border-white/10 bg-slate-900/70 text-xs font-semibold text-slate-300 cursor-pointer';
+      });
+    }
+
+    function selectLocation(idx) {
+      state.selectedLocationIdx = idx;
+      const isDe = state.lang === 'de';
+      state.selectedLocation = isDe ? LOCATION_LABELS[idx].de : LOCATION_LABELS[idx].hr;
+      document.querySelectorAll('.loc-btn').forEach((btn, i) => {
+        btn.className = i === idx
+          ? 'loc-btn py-2.5 px-3 rounded-xl border border-cyan-400 bg-cyan-500/15 text-xs font-semibold text-cyan-200 cursor-pointer'
+          : 'loc-btn py-2.5 px-3 rounded-xl border border-white/10 bg-slate-900/70 text-xs font-semibold text-slate-300 cursor-pointer';
+      });
+    }
+
+    function handleFileAttachment(e) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const maxBytes = 5 * 1024 * 1024; // 5 MB
+      if (file.size > maxBytes) {
+        showToast(state.lang === 'de'
+          ? '⚠️ Bild ist größer als 5 MB! Bitte wählen Sie eine kleinere Datei.'
+          : '⚠️ Slika je veća od 5 MB! Odaberite manju datoteku.');
+        e.target.value = '';
+        return;
+      }
+
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+      state.attachmentName = file.name;
+      state.attachmentSizeLabel = `${sizeMb} MB`;
+
+      const reader = new FileReader();
+      reader.onload = function (ev) {
+        state.attachmentDataUrl = ev.target.result || '';
+        document.getElementById('attachment-label').textContent = `${file.name} (${sizeMb} MB)`;
+        document.getElementById('remove-attachment-btn').classList.remove('hidden');
+        document.getElementById('attachment-preview-img').src = state.attachmentDataUrl;
+        document.getElementById('attachment-preview-name').textContent = file.name;
+        document.getElementById('attachment-preview-size').textContent = `${sizeMb} MB`;
+        document.getElementById('attachment-preview-box').classList.remove('hidden');
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function clearAttachment(e) {
+      if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      state.attachmentName = '';
+      state.attachmentSizeLabel = '';
+      state.attachmentDataUrl = '';
+      document.getElementById('ticket-file-input').value = '';
+      document.getElementById('attachment-label').textContent = state.lang === 'de'
+        ? 'Bild bis 5 MB auswählen (.png, .jpg, .webp)'
+        : 'Odaberite sliku do 5 MB (.png, .jpg, .webp)';
+      document.getElementById('remove-attachment-btn').classList.add('hidden');
+      document.getElementById('attachment-preview-box').classList.add('hidden');
+    }
+
+    function goToStep(stepNum) {
+      state.wizardStep = stepNum;
+      [1, 2, 3, 4, 5].forEach(n => {
+        document.getElementById(`wizard-step-${n}`).classList.toggle('hidden', n !== stepNum);
+      });
+      updateWizardHeader();
+    }
+
+    function updateWizardHeader() {
+      const isDe = state.lang === 'de';
+      const step = Math.min(state.wizardStep, 4);
+      document.getElementById('wiz-step-indicator').textContent = isDe ? `SCHRITT ${step} / 4` : `KORAK ${step} / 4`;
+      document.getElementById('wiz-progress-bar').style.width = `${step * 25}%`;
+
+      const titlesHr = ['Odabir kategorije problema', 'Odabir sustava ili uređaja', 'Opis problema i prilog', 'Završna provjera i slanje'];
+      const titlesDe = ['Problemkategorie wählen', 'System oder Gerät wählen', 'Problembeschreibung & Anhang', 'Abschlussprüfung & Senden'];
+      document.getElementById('wiz-step-title').textContent = isDe ? titlesDe[step - 1] : titlesHr[step - 1];
+    }
+
+    function prepareStep4() {
+      const subject = document.getElementById('ticket-subject').value.trim();
+      const desc = document.getElementById('ticket-description').value.trim();
+      const isDe = state.lang === 'de';
+
+      if (!subject || !desc) {
+        showToast(isDe ? '⚠️ Bitte füllen Sie Betreff und Beschreibung aus.' : '⚠️ Molimo upišite naslov i detaljan opis problema.');
+        return;
+      }
+
+      const rand = Math.floor(100 + Math.random() * 900);
+      state.generatedTicketId = `#SUP-2026-${rand}`;
+
+      const catTitle = isDe ? state.selectedCategory.de.title : state.selectedCategory.hr.title;
+      const sysTitle = isDe ? state.selectedSystem.de : state.selectedSystem.hr;
+      const errCode = document.getElementById('ticket-error-code').value.trim();
+
+      document.getElementById('sum-ticket-id').textContent = state.generatedTicketId;
+      document.getElementById('sum-user').textContent = `${state.user.name} (${state.user.email})`;
+      document.getElementById('sum-cat-sys').textContent = `${catTitle} → ${sysTitle}`;
+      document.getElementById('sum-urg-loc').textContent = `${state.selectedUrgency} • ${state.selectedLocation}`;
+      document.getElementById('email-body-subject').textContent = subject;
+      document.getElementById('email-body-desc').textContent = errCode ? `${desc}\n\n[Error Code: ${errCode}]` : desc;
+
+      document.getElementById('email-body-attachment').textContent = state.attachmentName
+        ? `📎 ${state.attachmentName} (${state.attachmentSizeLabel})`
+        : (isDe ? 'Ohne Anhang' : 'Bez privitka');
+
+      const previewWrap = document.getElementById('sum-image-preview-wrap');
+      if (state.attachmentDataUrl) {
+        document.getElementById('sum-image-preview').src = state.attachmentDataUrl;
+        previewWrap.classList.remove('hidden');
+      } else {
+        previewWrap.classList.add('hidden');
+      }
+
+      goToStep(4);
+    }
+
+    async function submitTicket() {
+      const isDe = state.lang === 'de';
+      const subject = document.getElementById('ticket-subject').value.trim();
+      const desc = document.getElementById('ticket-description').value.trim();
+      const errCode = document.getElementById('ticket-error-code').value.trim();
+      const catTitle = isDe ? state.selectedCategory.de.title : state.selectedCategory.hr.title;
+      const sysTitle = isDe ? state.selectedSystem.de : state.selectedSystem.hr;
+      const nowStr = new Date().toLocaleString('hr-HR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+      const newTicket = {
+        id: state.generatedTicketId,
+        userName: state.user.name,
+        userEmail: state.user.email,
+        userDept: state.user.dept || 'Korisnik',
+        category: catTitle,
+        system: sysTitle,
+        urgency: state.selectedUrgency,
+        location: state.selectedLocation,
+        subject,
+        description: desc,
+        errorCode: errCode,
+        attachmentName: state.attachmentName,
+        attachmentDataUrl: state.attachmentDataUrl,
+        status: 'Na čekanju',
+        createdAt: nowStr,
+        rating: null,
+        messages: [
+          {
+            sender: state.user.name,
+            role: 'user',
+            text: errCode ? `${desc}\n\n[Kod greške: ${errCode}]` : desc,
+            time: nowStr,
+            attachmentDataUrl: state.attachmentDataUrl || '',
+            attachmentName: state.attachmentName || '',
+            internal: false
+          }
+        ]
+      };
+
+      const list = getTickets();
+      list.unshift(newTicket);
+      saveTickets(list);
+      await syncTicketToCloud(newTicket);
+
+      // Opcionalna Web3Forms e-mail obavijest ako je ključ upisan
+      if (WEB3FORMS_ACCESS_KEY) {
+        try {
+          fetch('https://api.web3forms.com/submit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              access_key: WEB3FORMS_ACCESS_KEY,
+              subject: `[NEXUS IT] Novi Ticket ${newTicket.id}: ${subject}`,
+              from_name: newTicket.userName,
+              email: newTicket.userEmail,
+              message: `Kod: ${newTicket.id}\nKorisnik: ${newTicket.userName} (${newTicket.userEmail})\nKategorija: ${catTitle} / ${sysTitle}\nHitnost: ${state.selectedUrgency}\nOpis:\n${desc}`
+            })
+          });
+        } catch (e) {}
+      }
+
+      updateTicketsBadge();
+      document.getElementById('final-ticket-code').textContent = newTicket.id;
+      goToStep(5);
+      showToast(isDe ? '🚀 Ticket erfolgreich übermittelt!' : '🚀 Ticket je uspješno poslan!');
+    }
+
+    function resetWizard() {
+      state.selectedCategory = null;
+      state.selectedSystem = null;
+      document.getElementById('ticket-subject').value = '';
+      document.getElementById('ticket-description').value = '';
+      document.getElementById('ticket-error-code').value = '';
+      clearAttachment();
+      goToStep(1);
+      switchView('wizard');
+    }
+
+    // =========================================================
+    // 9. PREGLED TICKETA, KPI STATISTIKA I ADMIN PRETRAGA
+    // =========================================================
+    function getVisibleTickets() {
+      const all = getTickets();
+      if (!state.user) return [];
+      if (state.user.role === 'admin') return all;
+      return all.filter(t => t.userEmail.toLowerCase() === state.user.email.toLowerCase());
+    }
+
+    function updateTicketsBadge() {
+      const count = getVisibleTickets().length;
+      const badge = document.getElementById('tickets-count-badge');
+      if (badge) badge.textContent = count;
+    }
+
+    function setTicketFilter(flt) {
+      state.currentFilter = flt;
+      const map = { ALL: 'flt-ALL', 'Na čekanju': 'flt-PENDING', 'Nije riješeno': 'flt-OPEN', 'Riješeno': 'flt-RESOLVED' };
+      Object.entries(map).forEach(([key, elId]) => {
+        const el = document.getElementById(elId);
+        if (!el) return;
+        el.className = key === flt
+          ? 'flt-btn px-3.5 py-1.5 rounded-xl text-xs font-bold bg-cyan-500 text-slate-950 cursor-pointer'
+          : 'flt-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white/5 text-slate-300 border border-white/10 cursor-pointer';
+      });
+      renderTicketsList();
+    }
+
+    function clearAdminSearch() {
+      document.getElementById('admin-code-search').value = '';
+      renderTicketsList();
+    }
+
+    function toggleRegisteredUsersPanel() {
+      const panel = document.getElementById('admin-users-panel');
+      panel.classList.toggle('hidden');
+      renderRegisteredUsersList();
+    }
+
+    function renderRegisteredUsersList() {
+      const container = document.getElementById('admin-users-list');
+      if (!container) return;
+      const users = getUsers();
+      const isDe = state.lang === 'de';
+      if (users.length === 0) {
+        container.innerHTML = `<p class="text-xs text-slate-400 col-span-full py-2">${isDe ? 'Noch keine registrierten Nutzer.' : 'Još nema registriranih korisnika.'}</p>`;
+        return;
+      }
+      container.innerHTML = users.map(u => `
+        <div class="p-3 rounded-xl bg-slate-900/90 border border-white/10 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-xs font-bold text-white truncate">👤 ${u.name}</p>
+            <p class="text-[11px] font-mono text-cyan-300 truncate">${u.email}</p>
+            <p class="text-[10px] text-slate-400 truncate">${u.dept || 'Korisnik'}${u.registeredAt ? ` • ${u.registeredAt}` : ''}</p>
+          </div>
+          <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-mono shrink-0">AKTIVAN</span>
+        </div>
+      `).join('');
+    }
+
+    function handleAdminSearchEnter(e) {
+      if (e.key !== 'Enter') return;
+      const q = document.getElementById('admin-code-search').value.trim().toLowerCase();
+      if (!q) return;
+      const exact = getTickets().find(t => t.id.toLowerCase() === q || t.id.toLowerCase().endsWith(q));
+      if (exact) {
+        openTicketModal(exact.id);
+      }
+    }
+
+    function getStatusBadgeHtml(status) {
+      const isDe = state.lang === 'de';
+      if (status === 'Riješeno') {
+        return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">✅ ${isDe ? 'Gelöst' : 'Riješeno'}</span>`;
+      }
+      if (status === 'Nije riješeno') {
+        return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">🔧 ${isDe ? 'Ungelöst' : 'Nije riješeno'}</span>`;
+      }
+      return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-400/30">⏳ ${isDe ? 'Wartend' : 'Na čekanju'}</span>`;
+    }
+
+    function renderTicketsList() {
+      const isAdmin = state.user?.role === 'admin';
+      const isDe = state.lang === 'de';
+
+      document.getElementById('tickets-page-title').textContent = isAdmin
+        ? (isDe ? 'IT Admin Konsole — Alle Tickets' : 'IT Admin konzola — Svi korisnički ticketi')
+        : (isDe ? 'Meine Tickets' : 'Moji Ticketi');
+      document.getElementById('tickets-page-sub').textContent = isAdmin
+        ? (isDe ? 'Suchen Sie nach Ticket-Code, verwalten Sie Status und antworten Sie Nutzern.' : 'Pretražujte po kodu ticketa, mijenjajte statuse i odgovarajte korisnicima.')
+        : (isDe ? 'Übersicht Ihrer Anfragen und direkte Kommunikation mit dem IT-Support.' : 'Pregled svih poslanih zahtjeva i izravna komunikacija s IT podrškom.');
+
+      document.getElementById('admin-kpi-bar').classList.toggle('hidden', !isAdmin);
+      document.getElementById('admin-search-box').classList.toggle('hidden', !isAdmin);
+      if (!isAdmin) {
+        document.getElementById('admin-users-panel').classList.add('hidden');
+      }
+
+      let list = getVisibleTickets();
+
+      if (isAdmin) {
+        const total = list.length;
+        const resolved = list.filter(t => t.status === 'Riješeno').length;
+        const pending = total - resolved;
+        const rated = list.filter(t => typeof t.rating === 'number');
+        const avg = rated.length ? (rated.reduce((s, t) => s + t.rating, 0) / rated.length).toFixed(1) : '—';
+        const usersCount = getUsers().length;
+
+        document.getElementById('kpi-val-total').textContent = total;
+        document.getElementById('kpi-val-pending').textContent = pending;
+        document.getElementById('kpi-val-resolved').textContent = resolved;
+        document.getElementById('kpi-val-rating').textContent = `${avg} ⭐`;
+        document.getElementById('kpi-val-users').textContent = usersCount;
+        renderRegisteredUsersList();
+
+        const searchInput = document.getElementById('admin-code-search');
+        const q = searchInput ? searchInput.value.trim().toLowerCase() : '';
+        document.getElementById('clear-admin-search-btn').classList.toggle('hidden', !q);
+        if (q) {
+          list = list.filter(t =>
+            t.id.toLowerCase().includes(q) ||
+            t.userName.toLowerCase().includes(q) ||
+            t.userEmail.toLowerCase().includes(q) ||
+            t.subject.toLowerCase().includes(q)
+          );
+        }
+      }
+
+      if (state.currentFilter !== 'ALL') {
+        list = list.filter(t => t.status === state.currentFilter);
+      }
+
+      const container = document.getElementById('tickets-list-container');
+      if (list.length === 0) {
+        container.innerHTML = `
+          <div class="glass-panel rounded-3xl p-8 text-center space-y-2">
+            <p class="text-3xl">📭</p>
+            <h3 class="text-base font-bold text-white">${isDe ? 'Keine Tickets gefunden' : 'Nema pronađenih ticketa'}</h3>
+            <p class="text-xs text-slate-400">${isDe ? 'Erstellen Sie ein neues Ticket oder ändern Sie den Filter.' : 'Otvorite novi ticket ili promijenite filter prikaza.'}</p>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = list.map(t => `
+        <div onclick="openTicketModal('${t.id}')" class="glass-card rounded-2xl p-4 sm:p-5 cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="space-y-1.5 min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-mono text-xs font-extrabold text-cyan-400">${t.id}</span>
+              ${getStatusBadgeHtml(t.status)}
+              <span class="text-[11px] px-2 py-0.5 rounded-md bg-white/5 text-slate-300 border border-white/10">${t.category}</span>
+              ${t.attachmentDataUrl ? `<span class="text-[11px] px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 border border-indigo-400/25">📎 Slika</span>` : ''}
+            </div>
+            <h3 class="font-bold text-white text-sm sm:text-base truncate">${t.subject}</h3>
+            <p class="text-xs text-slate-400 truncate">
+              👤 <strong class="text-slate-300">${t.userName}</strong> (${t.userEmail}) • 🕒 ${t.createdAt}
+            </p>
+          </div>
+          <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-white/5">
+            <span class="text-xs font-mono text-slate-400">💬 ${t.messages ? t.messages.length : 1}</span>
+            <span class="px-3 py-1.5 rounded-xl bg-cyan-500/10 text-cyan-300 border border-cyan-400/25 text-xs font-bold">
+              ${isDe ? 'Öffnen →' : 'Otvori →'}
+            </span>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    // =========================================================
+    // 10. MODAL TICKETA, CHAT, INTERNE BILJEŠKE I OCJENA
+    // =========================================================
+    function openTicketModal(ticketId, preserveScroll = false) {
+      const ticket = getTickets().find(t => t.id === ticketId);
+      if (!ticket) return;
+
+      state.activeModalTicketId = ticketId;
+      const isAdmin = state.user?.role === 'admin';
+      const isDe = state.lang === 'de';
+
+      document.getElementById('modal-ticket-id').textContent = ticket.id;
+      document.getElementById('modal-ticket-status-badge').outerHTML = `<span id="modal-ticket-status-badge">${getStatusBadgeHtml(ticket.status)}</span>`;
+      document.getElementById('modal-ticket-subject').textContent = ticket.subject;
+      document.getElementById('modal-ticket-meta').textContent = `${ticket.userName} (${ticket.userEmail}) • ${ticket.location}`;
+
+      document.getElementById('modal-meta-cat').textContent = ticket.category;
+      document.getElementById('modal-meta-sys').textContent = ticket.system;
+      document.getElementById('modal-meta-urg').textContent = ticket.urgency;
+      document.getElementById('modal-meta-date').textContent = ticket.createdAt;
+
+      document.getElementById('modal-status-controls').classList.toggle('hidden', !isAdmin);
+      document.getElementById('admin-reply-tools').classList.toggle('hidden', !isAdmin);
+
+      // Ocjena podrške ako je Riješeno
+      const ratingBox = document.getElementById('modal-rating-box');
+      if (ticket.status === 'Riješeno') {
+        ratingBox.classList.remove('hidden');
+        if (typeof ticket.rating === 'number') {
+          document.getElementById('md-rating-prompt').textContent = isDe
+            ? `⭐ Nutzerbewertung: ${ticket.rating} / 5`
+            : `⭐ Ocjena podrške: ${ticket.rating} / 5`;
+        } else {
+          document.getElementById('md-rating-prompt').textContent = isDe
+            ? '⭐ Bewerten Sie den IT-Support:'
+            : '⭐ Ocijenite kvalitetu IT podrške:';
+        }
+      } else {
+        ratingBox.classList.add('hidden');
+      }
+
+      // Render poruka
+      const msgsList = document.getElementById('modal-messages-list');
+      const visibleMessages = (ticket.messages || []).filter(m => isAdmin || !m.internal);
+
+      msgsList.innerHTML = visibleMessages.map(m => {
+        const isIt = m.role === 'admin';
+        const isInternal = m.internal === true;
+        let boxStyle = isIt
+          ? 'bg-indigo-500/15 border-indigo-400/35 ml-4 sm:ml-8'
+          : 'bg-slate-900/90 border-white/10 mr-4 sm:mr-8';
+        if (isInternal) {
+          boxStyle = 'bg-amber-500/15 border-amber-400/40 mx-2';
+        }
+
+        return `
+          <div class="p-3.5 rounded-2xl border ${boxStyle} space-y-1.5">
+            <div class="flex items-center justify-between gap-2 text-[11px]">
+              <span class="font-bold ${isInternal ? 'text-amber-300' : (isIt ? 'text-indigo-300' : 'text-cyan-300')}">
+                ${isInternal ? '🔒 INTERNA IT BILJEŠKA' : (isIt ? '🛡️ ' + m.sender : '👤 ' + m.sender)}
+              </span>
+              <span class="font-mono text-slate-400">${m.time || ''}</span>
+            </div>
+            <p class="text-xs sm:text-sm text-slate-200 whitespace-pre-line leading-relaxed">${m.text}</p>
+            ${m.attachmentDataUrl ? `
+              <div class="pt-1.5">
+                <img src="${m.attachmentDataUrl}" alt="${m.attachmentName || 'Prilog'}" class="max-h-56 rounded-xl border border-white/15 object-contain" />
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+
+      document.getElementById('ticket-detail-modal').classList.remove('hidden');
+      if (!preserveScroll) {
+        const scroller = document.getElementById('modal-scroll-body');
+        scroller.scrollTop = scroller.scrollHeight;
+      }
+    }
+
+    function closeTicketModal() {
+      state.activeModalTicketId = null;
+      document.getElementById('ticket-detail-modal').classList.add('hidden');
+    }
+
+    function insertCannedReply(idx) {
+      const item = CANNED_REPLIES[idx];
+      if (!item) return;
+      const input = document.getElementById('modal-reply-input');
+      input.value = state.lang === 'de' ? item.de : item.hr;
+      input.focus();
+    }
+
+    async function sendDirectReply() {
+      if (!state.activeModalTicketId || !state.user) return;
+      const input = document.getElementById('modal-reply-input');
+      const text = input.value.trim();
+      if (!text) return;
+
+      const list = getTickets();
+      const idx = list.findIndex(t => t.id === state.activeModalTicketId);
+      if (idx === -1) return;
+
+      const isAdmin = state.user.role === 'admin';
+      const isInternal = isAdmin && document.getElementById('internal-note-chk').checked;
+      const resolveNow = isAdmin && document.getElementById('resolve-on-reply-chk').checked;
+      const nowStr = new Date().toLocaleString('hr-HR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+      list[idx].messages = list[idx].messages || [];
+      list[idx].messages.push({
+        sender: state.user.name,
+        role: state.user.role,
+        text,
+        time: nowStr,
+        internal: isInternal
+      });
+
+      if (isAdmin && !isInternal) {
+        list[idx].status = resolveNow ? 'Riješeno' : (list[idx].status === 'Na čekanju' ? 'Nije riješeno' : list[idx].status);
+      }
+
+      input.value = '';
+      document.getElementById('internal-note-chk').checked = false;
+      document.getElementById('resolve-on-reply-chk').checked = false;
+
+      saveTickets(list);
+      await syncTicketToCloud(list[idx]);
+      renderTicketsList();
+      openTicketModal(state.activeModalTicketId);
+    }
+
+    async function changeTicketStatus(newStatus) {
+      if (!state.activeModalTicketId || state.user?.role !== 'admin') return;
+      const list = getTickets();
+      const idx = list.findIndex(t => t.id === state.activeModalTicketId);
+      if (idx === -1) return;
+
+      list[idx].status = newStatus;
+      saveTickets(list);
+      await syncTicketToCloud(list[idx]);
+      renderTicketsList();
+      openTicketModal(state.activeModalTicketId, true);
+      showToast(state.lang === 'de' ? `Status geändert: ${newStatus}` : `Status promijenjen: ${newStatus}`);
+    }
+
+    async function rateTicket(stars) {
+      if (!state.activeModalTicketId) return;
+      const list = getTickets();
+      const idx = list.findIndex(t => t.id === state.activeModalTicketId);
+      if (idx === -1) return;
+
+      list[idx].rating = stars;
+      saveTickets(list);
+      await syncTicketToCloud(list[idx]);
+      renderTicketsList();
+      openTicketModal(state.activeModalTicketId, true);
+      showToast(state.lang === 'de' ? `⭐ Danke für Ihre Bewertung (${stars}/5)!` : `⭐ Hvala na ocjeni podrške (${stars}/5)!`);
+    }
+
+    // =========================================================
+    // 11. FAQ BAZA ZNANJA
+    // =========================================================
+    function renderFaqList() {
+      const container = document.getElementById('faq-list-container');
+      const isDe = state.lang === 'de';
+      container.innerHTML = FAQ_ITEMS.map(item => `
+        <div class="glass-panel rounded-2xl p-4 sm:p-5 space-y-2 border border-white/10">
+          <span class="inline-block text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-400/25">${item.tag}</span>
+          <h3 class="text-sm sm:text-base font-bold text-white">${isDe ? item.deQ : item.hrQ}</h3>
+          <p class="text-xs text-slate-300 whitespace-pre-line leading-relaxed">${isDe ? item.deA : item.hrA}</p>
+        </div>
+      `).join('');
+    }
+
+    // =========================================================
+    // 12. INICIJALIZACIJA PRI UČITAVANJU STRANICE
+    // =========================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      try {
+        state.termsAccepted = localStorage.getItem(STORAGE_KEY_TERMS) === 'true';
+      } catch (e) {
+        state.termsAccepted = false;
+      }
+
+      setLanguage('hr');
+      initRealtimeCloudListeners();
+
+      if (!state.termsAccepted) {
+        switchView('locked');
+        openTermsModal(true);
+      } else {
+        switchView('auth');
+      }
+    });
+  </script>
+</body>
+</html>
+```
