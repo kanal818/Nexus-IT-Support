@@ -6,8 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NEXUS IT Support — Korisnička podrška i Ticket sustav</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Firebase Compat SDK (App + Firestore za live sinkronizaciju) -->
+  <!-- Firebase Compat SDK (App + Auth + Firestore za sigurnu live sinkronizaciju) -->
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -661,7 +662,6 @@
     // 1. GLOBALNO STANJE APLIKACIJE I FIREBASE FIRESTORE BAZA
     // =========================================================
     const ADMIN_PASSWORD_SECRET = 'Nagato8493';
-    const WEB3FORMS_ACCESS_KEY = '';
     const STORAGE_KEY_TICKETS = 'nexus_it_tickets_v2';
     const STORAGE_KEY_USERS = 'nexus_it_users_v2';
     const STORAGE_KEY_TERMS = 'nexus_it_terms_accepted_v2';
@@ -677,9 +677,11 @@
     };
 
     let db = null;
+    let auth = null;
     let cloudTicketsCache = [];
     let cloudUsersCache = [];
     let cloudReady = false;
+    let listenersAttached = false;
 
     try {
       if (window.firebase && !firebase.apps.length) {
@@ -687,7 +689,7 @@
       }
       if (window.firebase) {
         db = firebase.firestore();
-        cloudReady = true;
+        auth = firebase.auth();
       }
     } catch (err) {
       console.warn('Firebase init fallback to localStorage:', err);
@@ -915,20 +917,22 @@
         de: 'Hallo! Um den Fall schneller zu lösen, teilen Sie uns bitte den genauen Fehlercode oder die genaue Meldung auf dem Bildschirm mit.'
       },
       {
-        hr: 'Vaš zahtjev je uspješno obrađen i problem je riješen. Ako budete trebali dodatnu pomoć, slobodno se javite!',
-        de: 'Ihre Anfrage wurde erfolgreich bearbeitet und das Problem ist behoben. Falls Sie weitere Hilfe benötigen, melden Sie sich gerne!'
+        hr: 'Vaš zahtjev je uspješno riješen. Ako se isti problem ponovno pojavi, slobodno odgovorite unutar ovog ticketa.',
+        de: 'Ihre Anfrage wurde erfolgreich gelöst. Sollte das Problem erneut auftreten, antworten Sie gerne direkt in diesem Ticket.'
       }
     ];
 
     // =========================================================
-    // 3. POMOĆNE FUNKCIJE ZA POHRANU, FIREBASE I TOAST
+    // 3. FIREBASE AUTH + FIRESTORE LIVE SYNC & LOKALNI FALLBACK
     // =========================================================
+    let toastTimer = null;
     function showToast(msg) {
       const box = document.getElementById('toast-box');
+      if (!box) return;
       box.textContent = msg;
       box.classList.remove('hidden');
-      clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => {
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
         box.classList.add('hidden');
       }, 3600);
     }
@@ -945,23 +949,23 @@
       }
     }
 
-    function saveTickets(list) {
+    function saveTickets(tickets) {
       if (cloudReady) {
-        cloudTicketsCache = [...list];
+        cloudTicketsCache = [...tickets];
       }
       try {
-        localStorage.setItem(STORAGE_KEY_TICKETS, JSON.stringify(list));
+        localStorage.setItem(STORAGE_KEY_TICKETS, JSON.stringify(tickets));
       } catch (e) {}
     }
 
     async function syncTicketToCloud(ticketObj) {
-      if (!cloudReady || !db) return;
+      if (!cloudReady || !db || !ticketObj || !ticketObj.id) return;
       try {
-        const docId = ticketObj.id.replace('#', '');
-        await db.collection('tickets').doc(docId).set({
+        const safeId = ticketObj.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+        await db.collection('tickets').doc(safeId).set({
           ...ticketObj,
           updatedAtMs: Date.now()
-        });
+        }, { merge: true });
       } catch (err) {
         console.error('Firestore ticket sync error:', err);
       }
@@ -989,52 +993,62 @@
     }
 
     async function syncUserToCloud(userObj) {
-      if (!cloudReady || !db) return;
+      if (!cloudReady || !db || !userObj || !userObj.email) return;
       try {
-        const safeId = userObj.email.toLowerCase().replace(/[^a-z0-9]/g, '_');
-        await db.collection('users').doc(safeId).set(userObj);
+        const safeEmailId = userObj.email.toLowerCase().replace(/[^a-z0-9]/g, '_');
+        await db.collection('users').doc(safeEmailId).set(userObj, { merge: true });
       } catch (err) {
         console.error('Firestore user sync error:', err);
       }
     }
 
     function initRealtimeCloudListeners() {
-      if (!cloudReady || !db) return;
+      if (!db || listenersAttached) return;
+      listenersAttached = true;
       const syncPill = document.getElementById('cloud-sync-pill');
 
       db.collection('users').onSnapshot(
-        (snap) => {
-          const arr = [];
-          snap.forEach(doc => arr.push(doc.data()));
-          cloudUsersCache = arr;
-          try { localStorage.setItem(STORAGE_KEY_USERS, JSON.stringify(arr)); } catch (e) {}
-          if (state.user?.role === 'admin' && state.activeView === 'tickets') {
-            renderTicketsList();
+        (snapshot) => {
+          const list = [];
+          snapshot.forEach((doc) => list.push(doc.data()));
+          if (list.length > 0) {
+            cloudUsersCache = list;
+            try {
+              localStorage.setItem(STORAGE_KEY_USERS, JSON.stringify(list));
+            } catch (e) {}
+            if (state.user && state.user.role === 'admin' && state.activeView === 'tickets') {
+              renderRegisteredUsersList();
+              renderAdminKPIs(getTickets());
+            }
           }
         },
-        (err) => {
-          console.warn('Users listener error:', err);
-        }
+        (err) => console.warn('Users listener error:', err)
       );
 
-      db.collection('tickets').orderBy('updatedAtMs', 'desc').onSnapshot(
-        (snap) => {
-          const arr = [];
-          snap.forEach(doc => arr.push(doc.data()));
-          cloudTicketsCache = arr;
-          try { localStorage.setItem(STORAGE_KEY_TICKETS, JSON.stringify(arr)); } catch (e) {}
-          updateTicketsBadge();
-          if (state.activeView === 'tickets') {
-            renderTicketsList();
-          }
-          if (state.activeModalTicketId) {
-            const modalOpen = !document.getElementById('ticket-detail-modal').classList.contains('hidden');
-            if (modalOpen) {
-              openTicketModal(state.activeModalTicketId, true);
+      db.collection('tickets').onSnapshot(
+        (snapshot) => {
+          const list = [];
+          snapshot.forEach((doc) => list.push(doc.data()));
+          list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+          cloudTicketsCache = list;
+          try {
+            localStorage.setItem(STORAGE_KEY_TICKETS, JSON.stringify(list));
+          } catch (e) {}
+
+          if (state.user) {
+            updateNavTicketsBadge();
+            if (state.activeView === 'tickets') {
+              renderTicketsList();
+            }
+            if (state.activeModalTicketId) {
+              const updatedTicket = list.find((t) => t.id === state.activeModalTicketId);
+              if (updatedTicket) {
+                renderTicketModalContent(updatedTicket);
+              }
             }
           }
           if (syncPill) {
-            syncPill.textContent = '🟢 LIVE DB';
+            syncPill.textContent = '🟢 LIVE DB (AUTH)';
           }
         },
         (err) => {
@@ -1046,230 +1060,248 @@
       );
     }
 
+    async function ensureAnonymousAuthAndSync() {
+      const syncPill = document.getElementById('cloud-sync-pill');
+      if (!auth || !db) {
+        if (syncPill) syncPill.textContent = '🟡 LOCAL';
+        return;
+      }
+      try {
+        if (!auth.currentUser) {
+          await auth.signInAnonymously();
+        }
+        cloudReady = true;
+        if (syncPill) {
+          syncPill.classList.remove('hidden');
+          syncPill.textContent = '🟢 LIVE DB (AUTH)';
+        }
+        initRealtimeCloudListeners();
+      } catch (err) {
+        console.error('Anonymous Auth greška:', err);
+        if (syncPill) {
+          syncPill.textContent = '🟡 LOCAL';
+        }
+      }
+    }
+
     // =========================================================
-    // 4. LOKALIZACIJA (HRVATSKI / NJEMAČKI - POTPUNI PRIJEVOD)
+    // 4. LOKALIZACIJA (HRVATSKI / NJEMAČKI)
     // =========================================================
+    const I18N = {
+      hr: {
+        betaBanner: '⚠️ BETA VERZIJA U RAZVOJU — Sustav se aktivno nadograđuje i testira • Svi podaci služe za testiranje funkcionalnosti ⚠️',
+        subtitle: 'Helpdesk & Ticket Sustav',
+        navWizard: '+ Novi Ticket',
+        navTicketsUser: 'Moji Ticketi',
+        navTicketsAdmin: 'Svi Ticketi (Admin)',
+        logout: 'Odjava',
+        lockedTitle: 'Pristup aplikaciji je zaključan',
+        lockedDesc: 'Za korištenje NEXUS IT Support portala, registraciju korisničkog računa i slanje prijava, obvezno je pročitati i prihvatiti pravila korištenja (About Us & Članci 1.–10.).',
+        lockedBtn: '📜 Otvori pravila i prihvati uvjete',
+        authBadge: 'SIGURAN PRISTUP SUSTAVU',
+        authTitle: 'Dobrodošli u NEXUS IT Support',
+        authSub: 'Prijavite se postojećim računom, registrirajte novi račun ili uđite kao IT podrška.',
+        tabLogin: '🔑 Prijava',
+        tabReg: '📝 Registracija',
+        tabAdmin: '🛡️ IT Podrška',
+        emailLbl: 'E-mail adresa',
+        passLbl: 'Lozinka',
+        loginBtn: 'Prijavi se u portal →',
+        nameLbl: 'Ime i prezime',
+        deptLbl: 'Odjel / Profil korisnika',
+        regPassLbl: 'Lozinka (min. 4 znaka)',
+        regBtn: 'Registriraj račun i nastavi →',
+        adminInfo: '🛡️ Pristup rezerviran isključivo za ovlaštene IT administratore i developere sustava.',
+        adminPassLbl: 'Administratorska lozinka',
+        adminBtn: 'Otključaj IT Admin konzolu →',
+        s1Heading: 'S čime trebate pomoć danas?',
+        s1Sub: 'Odaberite područje koje najbolje opisuje vaš tehnički problem.',
+        s2Heading: 'Odaberite specifični sustav ili uređaj',
+        s3Heading: 'Opišite problem i priložite sliku',
+        backBtn: '← Natrag',
+        urgLbl: 'Razina hitnosti',
+        locLbl: 'Lokacija rada / uređaja',
+        subjLbl: 'Kratki naslov problema *',
+        descLbl: 'Detaljan opis problema *',
+        errLbl: 'Kod greške (opcionalno)',
+        attLbl: 'Snimka zaslona (maks. 5 MB, opcionalno)',
+        step3Next: 'Pregledaj ticket prije slanja →',
+        s4Badge: 'ZAVRŠNI PREGLED',
+        s4Heading: 'Provjerite podatke prije slanja',
+        backEdit: '← Uredi opis',
+        submitTicketBtn: '🚀 Pošalji ticket IT podršci',
+        s5Heading: 'Ticket je uspješno poslan!',
+        s5Desc: 'Vaša prijava je zaprimljena i dodijeljena IT timu. Status i odgovore možete pratiti u kartici Moji Ticketi.',
+        goTicketsBtn: '📋 Otvori Moje Tickete',
+        newAnotherBtn: '+ Prijavi novi problem',
+        faqTitle: 'Česta pitanja i brza rješenja',
+        faqSub: 'Isprobajte ove provjerene korake prije otvaranja novog ticketa.',
+        termsTitle: 'About Us & Uvjeti korištenja (Članci 1.–10.)',
+        termsDecline: '✕ Ne prihvaćam',
+        termsAccept: '✓ Prihvaćam sve članke i nastavljam',
+        sendReply: 'Pošalji'
+      },
+      de: {
+        betaBanner: '⚠️ BETA-VERSION IN ENTWICKLUNG — Das System wird aktiv erweitert und getestet • Alle Daten dienen Testzwecken ⚠️',
+        subtitle: 'Helpdesk & Ticketsystem',
+        navWizard: '+ Neues Ticket',
+        navTicketsUser: 'Meine Tickets',
+        navTicketsAdmin: 'Alle Tickets (Admin)',
+        logout: 'Abmelden',
+        lockedTitle: 'Zugriff auf die Anwendung gesperrt',
+        lockedDesc: 'Um das NEXUS IT Support Portal zu nutzen, ein Konto zu registrieren und Tickets zu senden, müssen Sie die Nutzungsbedingungen (About Us & Artikel 1–10) akzeptieren.',
+        lockedBtn: '📜 Regeln öffnen und akzeptieren',
+        authBadge: 'SICHERER SYSTEMZUGANG',
+        authTitle: 'Willkommen beim NEXUS IT Support',
+        authSub: 'Melden Sie sich mit Ihrem Konto an, registrieren Sie ein neues Konto oder melden Sie sich als IT-Support an.',
+        tabLogin: '🔑 Anmelden',
+        tabReg: '📝 Registrieren',
+        tabAdmin: '🛡️ IT-Support',
+        emailLbl: 'E-Mail-Adresse',
+        passLbl: 'Passwort',
+        loginBtn: 'Im Portal anmelden →',
+        nameLbl: 'Vor- und Nachname',
+        deptLbl: 'Abteilung / Benutzerprofil',
+        regPassLbl: 'Passwort (min. 4 Zeichen)',
+        regBtn: 'Konto registrieren & weiter →',
+        adminInfo: '🛡️ Zugang ausschließlich für autorisierte IT-Administratoren und Systementwickler.',
+        adminPassLbl: 'Administrator-Passwort',
+        adminBtn: 'IT-Admin-Konsole entsperren →',
+        s1Heading: 'Wobei benötigen Sie heute Hilfe?',
+        s1Sub: 'Wählen Sie den Bereich, der Ihr technisches Problem am besten beschreibt.',
+        s2Heading: 'Wählen Sie das betroffene System oder Gerät',
+        s3Heading: 'Problem beschreiben und Screenshot anhängen',
+        backBtn: '← Zurück',
+        urgLbl: 'Dringlichkeitsstufe',
+        locLbl: 'Arbeitsort / Gerätestandort',
+        subjLbl: 'Kurzer Betreff des Problems *',
+        descLbl: 'Detaillierte Problembeschreibung *',
+        errLbl: 'Fehlercode (optional)',
+        attLbl: 'Screenshot (max. 5 MB, optional)',
+        step3Next: 'Ticket vor dem Senden prüfen →',
+        s4Badge: 'ABSCHLUSSPRÜFUNG',
+        s4Heading: 'Daten vor dem Absenden prüfen',
+        backEdit: '← Beschreibung bearbeiten',
+        submitTicketBtn: '🚀 Ticket an IT-Support senden',
+        s5Heading: 'Ticket erfolgreich gesendet!',
+        s5Desc: 'Ihre Anfrage wurde erfasst und dem IT-Team zugewiesen. Status und Antworten finden Sie unter Meine Tickets.',
+        goTicketsBtn: '📋 Meine Tickets öffnen',
+        newAnotherBtn: '+ Neues Problem melden',
+        faqTitle: 'Häufige Fragen & schnelle Lösungen',
+        faqSub: 'Testen Sie diese bewährten Schritte, bevor Sie ein neues Ticket eröffnen.',
+        termsTitle: 'About Us & Nutzungsbedingungen (Artikel 1–10)',
+        termsDecline: '✕ Ablehnen',
+        termsAccept: '✓ Alle Artikel akzeptieren & fortfahren',
+        sendReply: 'Senden'
+      }
+    };
+
     function setLanguage(lang) {
-      state.lang = lang;
-      const isDe = lang === 'de';
-      document.documentElement.lang = lang;
+      state.lang = lang === 'de' ? 'de' : 'hr';
+      const t = I18N[state.lang];
 
-      // Aktivni gumbi jezika
-      document.getElementById('lang-btn-hr').className = !isDe
-        ? 'px-2 py-1 rounded-lg text-[11px] font-bold bg-cyan-500 text-slate-950 transition cursor-pointer'
-        : 'px-2 py-1 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white transition cursor-pointer';
-      document.getElementById('lang-btn-de').className = isDe
-        ? 'px-2 py-1 rounded-lg text-[11px] font-bold bg-cyan-500 text-slate-950 transition cursor-pointer'
-        : 'px-2 py-1 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white transition cursor-pointer';
-
-      // Pokretna traka i zaglavlje
-      document.getElementById('beta-banner-text').textContent = isDe
-        ? '⚠️ BETA-VERSION IN ENTWICKLUNG — Das System wird aktiv erweitert und getestet • Alle Daten dienen Testzwecken ⚠️'
-        : '⚠️ BETA VERZIJA U RAZVOJU — Sustav se aktivno nadograđuje i testira • Svi podaci služe za testiranje funkcionalnosti ⚠️';
-
-      document.getElementById('hdr-subtitle').textContent = isDe ? 'Helpdesk & Ticketsystem' : 'Helpdesk & Ticket Sustav';
-      document.getElementById('nav-wizard').textContent = isDe ? '+ Neues Ticket' : '+ Novi Ticket';
-      document.getElementById('nav-tickets-label').textContent = state.user?.role === 'admin'
-        ? (isDe ? 'Alle Tickets (IT)' : 'Svi Ticketi (IT)')
-        : (isDe ? 'Meine Tickets' : 'Moji Ticketi');
-      document.getElementById('btn-about-us').textContent = isDe ? 'ℹ️ Über uns' : 'ℹ️ About Us';
-      document.getElementById('btn-logout').textContent = isDe ? 'Abmelden' : 'Odjava';
-
-      if (state.user) {
-        document.getElementById('hdr-user-role').textContent = state.user.role === 'admin'
-          ? (isDe ? 'IT DEVELOPER / ADMIN' : 'IT DEVELOPER / ADMIN')
-          : (isDe ? 'NUTZER' : 'KORISNIK');
+      const btnHr = document.getElementById('lang-btn-hr');
+      const btnDe = document.getElementById('lang-btn-de');
+      if (state.lang === 'hr') {
+        btnHr.className = 'px-2 py-1 rounded-lg text-[11px] font-bold bg-cyan-500 text-slate-950 transition cursor-pointer';
+        btnDe.className = 'px-2 py-1 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white transition cursor-pointer';
+      } else {
+        btnDe.className = 'px-2 py-1 rounded-lg text-[11px] font-bold bg-cyan-500 text-slate-950 transition cursor-pointer';
+        btnHr.className = 'px-2 py-1 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white transition cursor-pointer';
       }
 
-      // Zaključani ekran
-      document.getElementById('locked-title').textContent = isDe ? 'Zugriff auf die Anwendung gesperrt' : 'Pristup aplikaciji je zaključan';
-      document.getElementById('locked-desc').textContent = isDe
-        ? 'Um das NEXUS IT Support Portal zu nutzen, ein Konto zu registrieren und Tickets zu senden, müssen Sie die Nutzungsbedingungen (Über uns & Artikel 1–10) lesen und akzeptieren.'
-        : 'Za korištenje NEXUS IT Support portala, registraciju korisničkog računa i slanje prijava, obvezno je pročitati i prihvatiti pravila korištenja (About Us & Članci 1.–10.).';
-      document.getElementById('locked-btn').textContent = isDe ? '📜 Regeln öffnen und Bedingungen akzeptieren' : '📜 Otvori pravila i prihvati uvjete';
+      const setTxt = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = val;
+      };
 
-      // Auth ekran
-      document.getElementById('auth-badge').textContent = isDe ? 'SICHERER SYSTEMZUGANG' : 'SIGURAN PRISTUP SUSTAVU';
-      document.getElementById('auth-main-title').textContent = isDe ? 'Willkommen beim NEXUS IT Support' : 'Dobrodošli u NEXUS IT Support';
-      document.getElementById('auth-main-sub').textContent = isDe
-        ? 'Melden Sie sich mit Ihrem Konto an, registrieren Sie ein neues Konto oder wechseln Sie zum IT-Support.'
-        : 'Prijavite se postojećim računom, registrirajte novi račun ili uđite kao IT podrška.';
+      setTxt('beta-banner-text', t.betaBanner);
+      setTxt('hdr-subtitle', t.subtitle);
+      setTxt('nav-wizard', t.navWizard);
+      setTxt('nav-tickets-label', state.user && state.user.role === 'admin' ? t.navTicketsAdmin : t.navTicketsUser);
+      setTxt('btn-logout', t.logout);
+      setTxt('locked-title', t.lockedTitle);
+      setTxt('locked-desc', t.lockedDesc);
+      setTxt('locked-btn', t.lockedBtn);
+      setTxt('auth-badge', t.authBadge);
+      setTxt('auth-main-title', t.authTitle);
+      setTxt('auth-main-sub', t.authSub);
+      setTxt('tab-auth-login', t.tabLogin);
+      setTxt('tab-auth-register', t.tabReg);
+      setTxt('tab-auth-admin', t.tabAdmin);
+      setTxt('lbl-ul-email', t.emailLbl);
+      setTxt('lbl-ul-pass', t.passLbl);
+      setTxt('btn-ul-submit', t.loginBtn);
+      setTxt('lbl-reg-name', t.nameLbl);
+      setTxt('lbl-reg-email', t.emailLbl);
+      setTxt('lbl-reg-dept', t.deptLbl);
+      setTxt('lbl-reg-pass', t.regPassLbl);
+      setTxt('btn-reg-submit', t.regBtn);
+      setTxt('admin-box-info', t.adminInfo);
+      setTxt('lbl-admin-pass', t.adminPassLbl);
+      setTxt('btn-admin-submit', t.adminBtn);
+      setTxt('s1-heading', t.s1Heading);
+      setTxt('s1-sub', t.s1Sub);
+      setTxt('s2-heading', t.s2Heading);
+      setTxt('s3-heading', t.s3Heading);
+      setTxt('btn-back-1', t.backBtn);
+      setTxt('btn-back-2', t.backBtn);
+      setTxt('lbl-urgency', t.urgLbl);
+      setTxt('lbl-location', t.locLbl);
+      setTxt('lbl-ticket-subject', t.subjLbl);
+      setTxt('lbl-ticket-desc', t.descLbl);
+      setTxt('lbl-ticket-errcode', t.errLbl);
+      setTxt('lbl-ticket-attach', t.attLbl);
+      setTxt('btn-step3-next', t.step3Next);
+      setTxt('s4-badge', t.s4Badge);
+      setTxt('s4-heading', t.s4Heading);
+      setTxt('btn-back-3', t.backEdit);
+      setTxt('btn-submit-ticket', t.submitTicketBtn);
+      setTxt('s5-heading', t.s5Heading);
+      setTxt('s5-desc', t.s5Desc);
+      setTxt('btn-go-tickets', t.goTicketsBtn);
+      setTxt('btn-new-another', t.newAnotherBtn);
+      setTxt('faq-page-title', t.faqTitle);
+      setTxt('faq-page-sub', t.faqSub);
+      setTxt('terms-modal-title', t.termsTitle);
+      setTxt('btn-terms-decline', t.termsDecline);
+      setTxt('btn-terms-accept', t.termsAccept);
+      setTxt('btn-send-reply', t.sendReply);
 
-      document.getElementById('tab-auth-login').textContent = isDe ? '🔑 Anmeldung' : '🔑 Prijava';
-      document.getElementById('tab-auth-register').textContent = isDe ? '📝 Registrierung' : '📝 Registracija';
-      document.getElementById('tab-auth-admin').textContent = isDe ? '🛡️ IT-Support' : '🛡️ IT Podrška';
-
-      document.getElementById('lbl-ul-email').textContent = isDe ? 'E-Mail-Adresse' : 'E-mail adresa';
-      document.getElementById('ul-email').placeholder = isDe ? 'vorname.nachname@firma.de' : 'ime.prezime@tvrtka.hr';
-      document.getElementById('lbl-ul-pass').textContent = isDe ? 'Passwort' : 'Lozinka';
-      document.getElementById('btn-ul-submit').textContent = isDe ? 'Im Portal anmelden →' : 'Prijavi se u portal →';
-      document.getElementById('demo-hint-text').innerHTML = isDe
-        ? 'Noch kein Konto? Klicken Sie oben auf <strong class="text-cyan-300">Registrierung</strong>.'
-        : 'Nemate račun? Kliknite karticu <strong class="text-cyan-300">Registracija</strong> iznad.';
-
-      document.getElementById('lbl-reg-name').textContent = isDe ? 'Vor- und Nachname' : 'Ime i prezime';
-      document.getElementById('reg-name').placeholder = isDe ? 'Max Mustermann' : 'Ivan Horvat';
-      document.getElementById('lbl-reg-email').textContent = isDe ? 'E-Mail-Adresse' : 'E-mail adresa';
-      document.getElementById('reg-email').placeholder = isDe ? 'vorname.nachname@firma.de' : 'ime.prezime@tvrtka.hr';
-      document.getElementById('lbl-reg-dept').textContent = isDe ? 'Abteilung / Nutzerprofil' : 'Odjel / Profil korisnika';
-      document.getElementById('lbl-reg-pass').textContent = isDe ? 'Passwort (mind. 4 Zeichen)' : 'Lozinka (min. 4 znaka)';
-      document.getElementById('btn-reg-submit').textContent = isDe ? 'Konto registrieren und fortfahren →' : 'Registriraj račun i nastavi →';
-
-      const regDept = document.getElementById('reg-dept');
-      if (regDept && regDept.options.length >= 5) {
-        regDept.options[0].text = isDe ? 'Allgemeiner Nutzer / Privatnutzer' : 'Opći korisnik / Kućni korisnik';
-        regDept.options[1].text = isDe ? 'Gaming & Konsolen-Spieler' : 'Gaming & Konzole igrač';
-        regDept.options[2].text = isDe ? 'Büro und Verwaltung' : 'Ured i administracija';
-        regDept.options[3].text = isDe ? 'Vertrieb und Kundenservice' : 'Prodaja i korisnička služba';
-        regDept.options[4].text = isDe ? 'Finanzen und Buchhaltung' : 'Financije i računovodstvo';
-      }
-
-      document.getElementById('admin-box-info').textContent = isDe
-        ? '🛡️ Zugang ausschließlich für autorisierte IT-Administratoren und Systementwickler reserviert.'
-        : '🛡️ Pristup rezerviran isključivo za ovlaštene IT administratore i developere sustava.';
-      document.getElementById('lbl-admin-pass').textContent = isDe ? 'Administrator-Passwort' : 'Administratorska lozinka';
-      document.getElementById('btn-admin-submit').textContent = isDe ? 'IT-Admin-Konsole entsperren →' : 'Otključaj IT Admin konzolu →';
-
-      // Čarobnjak
-      document.getElementById('s1-heading').textContent = isDe ? 'Wobei benötigen Sie heute Hilfe?' : 'S čime trebate pomoć danas?';
-      document.getElementById('s1-sub').textContent = isDe
-        ? 'Wählen Sie den Bereich aus, der Ihr technisches Problem am besten beschreibt.'
-        : 'Odaberite područje koje najbolje opisuje vaš tehnički problem.';
-      document.getElementById('s2-heading').textContent = isDe ? 'Wählen Sie das System oder Gerät' : 'Odaberite specifični sustav ili uređaj';
-      document.getElementById('btn-back-1').textContent = isDe ? '← Zurück' : '← Natrag';
-      document.getElementById('s3-heading').textContent = isDe ? 'Problem beschreiben & Bild anhängen' : 'Opišite problem i priložite sliku';
-      document.getElementById('btn-back-2').textContent = isDe ? '← Zurück' : '← Natrag';
-
-      document.getElementById('lbl-urgency').textContent = isDe ? 'Dringlichkeitsstufe' : 'Razina hitnosti';
       URGENCY_LABELS.forEach((u, idx) => {
-        const el = document.getElementById(`urg-btn-${idx}`);
-        if (el) el.textContent = isDe ? u.btnDe : u.btnHr;
+        setTxt(`urg-btn-${idx}`, state.lang === 'de' ? u.btnDe : u.btnHr);
       });
-      state.selectedUrgency = isDe ? URGENCY_LABELS[state.selectedUrgencyIdx].de : URGENCY_LABELS[state.selectedUrgencyIdx].hr;
-
-      document.getElementById('lbl-location').textContent = isDe ? 'Arbeits- / Gerätestandort' : 'Lokacija rada / uređaja';
       LOCATION_LABELS.forEach((l, idx) => {
-        const el = document.getElementById(`loc-btn-${idx}`);
-        if (el) el.textContent = isDe ? l.btnDe : l.btnHr;
+        setTxt(`loc-btn-${idx}`, state.lang === 'de' ? l.btnDe : l.btnHr);
       });
-      state.selectedLocation = isDe ? LOCATION_LABELS[state.selectedLocationIdx].de : LOCATION_LABELS[state.selectedLocationIdx].hr;
 
-      document.getElementById('lbl-ticket-subject').textContent = isDe ? 'Kurzer Betreff des Problems *' : 'Kratki naslov problema *';
-      document.getElementById('ticket-subject').placeholder = isDe
-        ? 'z.B. PS5 zeigt Fehler CE-108255-1 beim Starten eines Spiels'
-        : 'Npr. PS5 izbacuje grešku CE-108255-1 pri pokretanju igre';
-      document.getElementById('lbl-ticket-desc').textContent = isDe ? 'Detaillierte Problembeschreibung *' : 'Detaljan opis problema *';
-      document.getElementById('ticket-description').placeholder = isDe
-        ? 'Beschreiben Sie, was passiert, wann das Problem begonnen hat und was Sie bereits versucht haben...'
-        : 'Opišite što se događa, kada je problem počeo i što ste već pokušali...';
-      document.getElementById('lbl-ticket-errcode').textContent = isDe ? 'Fehlercode (optional)' : 'Kod greške (opcionalno)';
-      document.getElementById('lbl-ticket-attach').textContent = isDe ? 'Screenshot (max. 5 MB, optional)' : 'Snimka zaslona (maks. 5 MB, opcionalno)';
-      if (!state.attachmentName) {
-        document.getElementById('attachment-label').textContent = isDe
-          ? 'Bild bis 5 MB auswählen (.png, .jpg, .webp)'
-          : 'Odaberite sliku do 5 MB (.png, .jpg, .webp)';
-      }
-      document.getElementById('btn-step3-next').textContent = isDe ? 'Ticket vor dem Senden prüfen →' : 'Pregledaj ticket prije slanja →';
-
-      // Korak 4 & 5
-      document.getElementById('s4-badge').textContent = isDe ? 'ABSCHLUSSÜBERSICHT' : 'ZAVRŠNI PREGLED';
-      document.getElementById('s4-heading').textContent = isDe ? 'Angaben vor dem Senden prüfen' : 'Provjerite podatke prije slanja';
-      document.getElementById('btn-back-3').textContent = isDe ? '← Bearbeiten' : '← Uredi opis';
-      document.getElementById('sum-lbl-id').textContent = isDe ? 'Ticket-Code' : 'Kod prijave';
-      document.getElementById('sum-lbl-user').textContent = isDe ? 'Absender' : 'Podnositelj';
-      document.getElementById('sum-lbl-cat').textContent = isDe ? 'Kategorie / System' : 'Kategorija / Sustav';
-      document.getElementById('sum-lbl-urg').textContent = isDe ? 'Dringlichkeit & Standort' : 'Hitnost i lokacija';
-      document.getElementById('sum-lbl-subject').textContent = isDe ? 'BETREFF UND PROBLEMBESCHREIBUNG' : 'PREDMET I OPIS PROBLEMA';
-      document.getElementById('btn-submit-ticket').textContent = isDe ? '🚀 Ticket an IT-Support senden' : '🚀 Pošalji ticket IT podršci';
-
-      document.getElementById('s5-heading').textContent = isDe ? 'Ticket erfolgreich gesendet!' : 'Ticket je uspješno poslan!';
-      document.getElementById('s5-desc').textContent = isDe
-        ? 'Ihre Anfrage wurde erfasst und dem IT-Team zugewiesen. Status und Antworten finden Sie unter Meine Tickets.'
-        : 'Vaša prijava je zaprimljena i dodijeljena IT timu. Status i odgovore možete pratiti u kartici Moji Ticketi.';
-      document.getElementById('s5-code-lbl').textContent = isDe ? 'Ihr Referenzcode:' : 'Vaš referentni kod prijave:';
-      document.getElementById('btn-go-tickets').textContent = isDe ? '📋 Meine Tickets öffnen' : '📋 Otvori Moje Tickete';
-      document.getElementById('btn-new-another').textContent = isDe ? '+ Neues Problem melden' : '+ Prijavi novi problem';
-
-      // Popis ticketa & Admin KPI
-      document.getElementById('btn-tickets-new').textContent = isDe ? '+ Neues Ticket' : '+ Novi Ticket';
-      document.getElementById('kpi-lbl-total').textContent = isDe ? 'Tickets gesamt' : 'Ukupno ticketa';
-      document.getElementById('kpi-lbl-pending').textContent = isDe ? 'Wartend / Offen' : 'Na čekanju / U obradi';
-      document.getElementById('kpi-lbl-resolved').textContent = isDe ? 'Gelöst' : 'Riješeno';
-      document.getElementById('kpi-lbl-rating').textContent = isDe ? 'Durchschnittsbewertung' : 'Prosječna ocjena';
-      document.getElementById('kpi-lbl-users').textContent = isDe ? 'Registrierte Nutzer' : 'Registrirani korisnici';
-      document.getElementById('admin-users-heading').textContent = isDe ? '👥 Registrierte Nutzer im System' : '👥 Registrirani korisnici u sustavu';
-      document.getElementById('admin-code-search').placeholder = isDe
-        ? 'IT-Developer-Suche: Ticket-Code (z.B. SUP-2026-819), Name oder E-Mail eingeben...'
-        : 'IT Developer tražilica: upišite kod ticketa (npr. SUP-2026-819 ili 819), ime ili e-mail...';
-      document.getElementById('admin-search-hint').textContent = isDe ? 'Enter = öffnen' : 'Enter = otvori';
-
-      document.getElementById('flt-ALL').textContent = isDe ? 'Alle' : 'Svi';
-      document.getElementById('flt-PENDING').textContent = isDe ? '⏳ Wartend' : '⏳ Na čekanju';
-      document.getElementById('flt-OPEN').textContent = isDe ? '🔧 Ungelöst' : '🔧 Nije riješeno';
-      document.getElementById('flt-RESOLVED').textContent = isDe ? '✅ Gelöst' : '✅ Riješeno';
-
-      // FAQ
-      document.getElementById('faq-page-title').textContent = isDe ? 'Häufige Fragen & schnelle Lösungen' : 'Česta pitanja i brza rješenja';
-      document.getElementById('faq-page-sub').textContent = isDe
-        ? 'Probieren Sie diese geprüften Schritte aus, bevor Sie ein neues Ticket eröffnen.'
-        : 'Isprobajte ove provjerene korake prije otvaranja novog ticketa.';
-
-      // Modal ticketa
-      document.getElementById('md-lbl-cat').textContent = isDe ? 'Thema' : 'Tema';
-      document.getElementById('md-lbl-sys').textContent = isDe ? 'System' : 'Sustav';
-      document.getElementById('md-lbl-urg').textContent = isDe ? 'Dringlichkeit' : 'Hitnost';
-      document.getElementById('md-lbl-date').textContent = isDe ? 'Erstellt' : 'Kreirano';
-      document.getElementById('md-status-title').textContent = isDe ? 'Ticket-Status ändern:' : 'Promjena statusa ticketa:';
-      document.getElementById('md-status-auto').textContent = isDe ? 'Automatisch + manuell' : 'Automatski + ručno';
-      document.getElementById('btn-st-pending').textContent = isDe ? '⏳ Wartend' : '⏳ Na čekanju';
-      document.getElementById('btn-st-open').textContent = isDe ? '🔧 Ungelöst' : '🔧 Nije riješeno';
-      document.getElementById('btn-st-resolved').textContent = isDe ? '✅ Gelöst' : '✅ Riješeno';
-      document.getElementById('md-rating-prompt').textContent = isDe ? '⭐ Bewerten Sie den IT-Support:' : '⭐ Ocijenite kvalitetu IT podrške:';
-      document.getElementById('lbl-canned').textContent = isDe ? 'Schnellantwort:' : 'Brzi odgovor:';
-      document.getElementById('can-btn-0').textContent = isDe ? '🔄 Gerät neu starten' : '🔄 Restart uređaja';
-      document.getElementById('can-btn-1').textContent = isDe ? '📸 Fehlercode anfordern' : '📸 Zatraži snimku';
-      document.getElementById('can-btn-2').textContent = isDe ? '✅ Gelöst' : '✅ Riješeno';
-      document.getElementById('lbl-resolve-chk').textContent = isDe ? 'Nach dem Senden sofort als Gelöst markieren' : 'Odmah označi kao Riješeno nakon slanja';
-      document.getElementById('lbl-internal-chk').textContent = isDe ? '🔒 Interne IT-Notiz (für Nutzer unsichtbar)' : '🔒 Interna IT bilješka (korisnik ne vidi)';
-      document.getElementById('modal-reply-input').placeholder = isDe ? 'Antwort oder weitere Informationen eingeben...' : 'Napišite odgovor ili dodatne informacije...';
-      document.getElementById('btn-send-reply').textContent = isDe ? 'Senden' : 'Pošalji';
-
-      // Terms modal
-      document.getElementById('terms-modal-title').textContent = isDe
-        ? 'Über uns & Nutzungsbedingungen (Artikel 1–10)'
-        : 'About Us & Uvjeti korištenja (Članci 1.–10.)';
-      document.getElementById('btn-terms-decline').textContent = isDe ? '✕ Ablehnen' : '✕ Ne prihvaćam';
-      document.getElementById('btn-terms-accept').textContent = isDe ? '✓ Alle Artikel akzeptieren und fortfahren' : '✓ Prihvaćam sve članke i nastavljam';
-
-      renderTermsArticles();
       renderCategories();
-      if (state.selectedCategory) {
-        renderSystems(state.selectedCategory);
-      }
-      renderFaqList();
-      updateWizardHeader();
-      if (state.activeView === 'tickets') {
-        renderTicketsList();
-      }
+      renderFAQ();
+      renderTermsBody();
+      if (state.activeView === 'tickets') renderTicketsList();
     }
 
     // =========================================================
-    // 5. ABOUT US & UVJETI KORIŠTENJA (ČLANCI 1. - 10.)
+    // 5. UVJETI KORIŠTENJA (ABOUT US + ČLANCI 1.-10.)
     // =========================================================
-    function renderTermsArticles() {
+    function renderTermsBody() {
       const container = document.getElementById('terms-content-body');
-      const isDe = state.lang === 'de';
-      container.innerHTML = TERMS_ARTICLES.map(art => `
-        <div class="p-3.5 rounded-2xl bg-slate-900/80 border border-white/10">
-          <h4 class="font-bold text-cyan-300 text-xs sm:text-sm mb-1">${isDe ? art.deTitle : art.hrTitle}</h4>
-          <p class="text-slate-300 text-xs leading-relaxed">${isDe ? art.deBody : art.hrBody}</p>
-        </div>
-      `).join('');
+      if (!container) return;
+      container.innerHTML = TERMS_ARTICLES.map((art) => {
+        const title = state.lang === 'de' ? art.deTitle : art.hrTitle;
+        const body = state.lang === 'de' ? art.deBody : art.hrBody;
+        return `
+          <div class="p-3.5 rounded-2xl bg-slate-900/75 border border-white/10">
+            <h4 class="font-bold text-cyan-300 text-xs sm:text-sm mb-1">${title}</h4>
+            <p class="text-slate-300 text-xs leading-relaxed">${body}</p>
+          </div>
+        `;
+      }).join('');
     }
 
-    function openTermsModal(mandatory = false) {
-      state.termsMandatoryMode = mandatory;
-      renderTermsArticles();
+    function openTermsModal(mandatory) {
+      state.termsMandatoryMode = Boolean(mandatory);
+      renderTermsBody();
       document.getElementById('terms-modal').classList.remove('hidden');
     }
 
@@ -1279,124 +1311,154 @@
         localStorage.setItem(STORAGE_KEY_TERMS, 'true');
       } catch (e) {}
       document.getElementById('terms-modal').classList.add('hidden');
-      showToast(state.lang === 'de' ? '✅ Bedingungen akzeptiert. Willkommen!' : '✅ Uvjeti korištenja su prihvaćeni. Dobrodošli!');
       if (!state.user) {
         switchView('auth');
       }
+      showToast(state.lang === 'de' ? 'Bedingungen akzeptiert!' : 'Uvjeti korištenja su prihvaćeni!');
     }
 
     function declineTerms() {
-      state.termsAccepted = false;
-      try {
-        localStorage.removeItem(STORAGE_KEY_TERMS);
-      } catch (e) {}
       document.getElementById('terms-modal').classList.add('hidden');
-      state.user = null;
-      document.getElementById('main-nav').classList.add('hidden');
-      document.getElementById('user-pill').classList.add('hidden');
-      switchView('locked');
-      showToast(state.lang === 'de'
-        ? '🔒 Ohne Zustimmung zu den Regeln ist der Zugang gesperrt.'
-        : '🔒 Bez prihvaćanja pravila pristup aplikaciji je onemogućen.');
+      if (!state.termsAccepted) {
+        switchView('locked');
+      }
     }
 
     // =========================================================
-    // 6. PRIJAVA, REGISTRACIJA I ODJAVA
+    // 6. NAVIGACIJA POGLEDA I AUTENTIFIKACIJA KORISNIKA/ADMINA
     // =========================================================
-    function switchAuthTab(tab) {
-      const tabs = ['login', 'register', 'admin'];
-      tabs.forEach(t => {
-        const btn = document.getElementById(`tab-auth-${t}`);
-        btn.className = t === tab
-          ? 'py-2.5 px-2 rounded-xl text-xs font-bold transition bg-cyan-500 text-slate-950 cursor-pointer'
-          : 'py-2.5 px-2 rounded-xl text-xs font-bold transition text-slate-300 hover:text-white cursor-pointer';
+    function switchView(viewName) {
+      state.activeView = viewName;
+      ['view-locked', 'view-auth', 'view-wizard', 'view-tickets', 'view-faq'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
       });
+
+      const target = document.getElementById(`view-${viewName}`);
+      if (target) target.classList.remove('hidden');
+
+      const nav = document.getElementById('main-nav');
+      const userPill = document.getElementById('user-pill');
+
+      if (state.user) {
+        nav.classList.remove('hidden');
+        userPill.classList.remove('hidden');
+        userPill.classList.add('flex');
+      } else {
+        nav.classList.add('hidden');
+        userPill.classList.add('hidden');
+        userPill.classList.remove('flex');
+      }
+
+      ['wizard', 'tickets', 'faq'].forEach((tab) => {
+        const btn = document.getElementById(`nav-${tab}`);
+        if (!btn) return;
+        if (viewName === tab) {
+          btn.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-cyan-500 text-slate-950 cursor-pointer flex items-center gap-1.5';
+        } else {
+          btn.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold transition text-slate-300 hover:text-white cursor-pointer flex items-center gap-1.5';
+        }
+      });
+
+      if (viewName === 'tickets') {
+        renderTicketsList();
+      }
+    }
+
+    function switchAuthTab(tab) {
+      ['login', 'register', 'admin'].forEach((t) => {
+        const btn = document.getElementById(`tab-auth-${t}`);
+        if (btn) {
+          btn.className = t === tab
+            ? 'py-2.5 px-2 rounded-xl text-xs font-bold transition bg-cyan-500 text-slate-950 cursor-pointer'
+            : 'py-2.5 px-2 rounded-xl text-xs font-bold transition text-slate-300 hover:text-white cursor-pointer';
+        }
+      });
+
       document.getElementById('form-user-login').classList.toggle('hidden', tab !== 'login');
       document.getElementById('form-user-register').classList.toggle('hidden', tab !== 'register');
       document.getElementById('form-admin-login').classList.toggle('hidden', tab !== 'admin');
     }
 
-    function handleUserRegister(e) {
+    async function handleUserRegister(e) {
       e.preventDefault();
-      if (!state.termsAccepted) {
-        openTermsModal(true);
-        return;
-      }
       const name = document.getElementById('reg-name').value.trim();
       const email = document.getElementById('reg-email').value.trim().toLowerCase();
       const dept = document.getElementById('reg-dept').value;
       const pass = document.getElementById('reg-pass').value;
 
       if (!name || !email || pass.length < 4) return;
+
       const users = getUsers();
-      if (users.some(u => u.email === email)) {
-        showToast(state.lang === 'de' ? '⚠️ Diese E-Mail ist bereits registriert.' : '⚠️ Ova e-mail adresa je već registrirana.');
+      if (users.some((u) => u.email === email)) {
+        showToast(state.lang === 'de' ? 'Diese E-Mail ist bereits registriert.' : 'Ova e-mail adresa je već registrirana.');
         return;
       }
-      const registeredAt = new Date().toLocaleString('hr-HR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-      const newUser = { name, email, dept, pass, role: 'user', registeredAt };
+
+      const newUser = {
+        name,
+        email,
+        dept,
+        pass,
+        role: 'user',
+        createdAt: new Date().toLocaleDateString('hr-HR')
+      };
+
       users.push(newUser);
       saveUsers(users);
-      syncUserToCloud(newUser);
+      await syncUserToCloud(newUser);
 
-      completeLogin(newUser);
-      showToast(state.lang === 'de' ? `🎉 Konto für ${name} erstellt!` : `🎉 Račun za ${name} je uspješno kreiran!`);
+      completeLoginSession(newUser);
+      showToast(state.lang === 'de' ? 'Konto erfolgreich erstellt!' : 'Račun je uspješno registriran!');
     }
 
     function handleUserLogin(e) {
       e.preventDefault();
-      if (!state.termsAccepted) {
-        openTermsModal(true);
-        return;
-      }
       const email = document.getElementById('ul-email').value.trim().toLowerCase();
       const pass = document.getElementById('ul-pass').value;
+
       const users = getUsers();
-      const found = users.find(u => u.email === email && u.pass === pass);
+      const found = users.find((u) => u.email === email && u.pass === pass);
       if (!found) {
-        showToast(state.lang === 'de'
-          ? '❌ Falsche E-Mail oder Passwort. Bitte registrieren Sie sich zuerst.'
-          : '❌ Pogrešan e-mail ili lozinka. Registrirajte račun ako ga još nemate.');
+        showToast(state.lang === 'de' ? 'Falsche E-Mail oder falsches Passwort.' : 'Pogrešan e-mail ili lozinka.');
         return;
       }
-      completeLogin(found);
-      showToast(state.lang === 'de' ? `👋 Willkommen zurück, ${found.name}!` : `👋 Dobrodošli natrag, ${found.name}!`);
+
+      completeLoginSession(found);
+      showToast(state.lang === 'de' ? `Willkommen, ${found.name}!` : `Dobrodošli, ${found.name}!`);
     }
 
     function handleAdminLogin(e) {
       e.preventDefault();
-      if (!state.termsAccepted) {
-        openTermsModal(true);
-        return;
-      }
       const pass = document.getElementById('admin-pass').value;
       if (pass !== ADMIN_PASSWORD_SECRET) {
-        showToast(state.lang === 'de' ? '❌ Falsches Administrator-Passwort!' : '❌ Pogrešna administratorska lozinka!');
+        showToast(state.lang === 'de' ? 'Ungültiges Admin-Passwort!' : 'Pogrešna administratorska lozinka!');
         return;
       }
-      completeLogin({
-        name: 'IT Developer / Admin',
+
+      const adminUser = {
+        name: 'NEXUS IT Admin',
         email: 'admin@nexus-support.local',
         dept: 'IT Infrastructure & Dev',
         role: 'admin'
-      });
-      document.getElementById('admin-pass').value = '';
-      showToast(state.lang === 'de' ? '🛡️ IT-Admin-Konsole entsperrt!' : '🛡️ IT Admin konzola je otključana!');
+      };
+      completeLoginSession(adminUser);
+      showToast(state.lang === 'de' ? 'IT Admin-Konsole entsperrt!' : 'IT Admin konzola otključana!');
     }
 
-    function completeLogin(userObj) {
+    function completeLoginSession(userObj) {
       state.user = userObj;
-      document.getElementById('main-nav').classList.remove('hidden');
-      const pill = document.getElementById('user-pill');
-      pill.classList.remove('hidden');
-      pill.classList.add('flex');
       document.getElementById('hdr-user-name').textContent = userObj.name;
-      document.getElementById('hdr-user-role').textContent = userObj.role === 'admin' ? 'IT DEVELOPER / ADMIN' : (state.lang === 'de' ? 'NUTZER' : 'KORISNIK');
+      document.getElementById('hdr-user-role').textContent = userObj.role === 'admin' ? 'IT ADMIN' : userObj.dept;
 
-      setLanguage(state.lang);
-      updateTicketsBadge();
+      const isAdmin = userObj.role === 'admin';
+      document.getElementById('nav-tickets-label').textContent = isAdmin
+        ? I18N[state.lang].navTicketsAdmin
+        : I18N[state.lang].navTicketsUser;
 
-      if (userObj.role === 'admin') {
+      updateNavTicketsBadge();
+
+      if (isAdmin) {
         switchView('tickets');
       } else {
         resetWizard();
@@ -1406,47 +1468,20 @@
 
     function logoutUser() {
       state.user = null;
-      document.getElementById('main-nav').classList.add('hidden');
-      const pill = document.getElementById('user-pill');
-      pill.classList.add('hidden');
-      pill.classList.remove('flex');
+      state.activeModalTicketId = null;
+      document.getElementById('ticket-detail-modal').classList.add('hidden');
       switchView('auth');
-      showToast(state.lang === 'de' ? '👋 Erfolgreich abgemeldet.' : '👋 Uspješno ste se odjavili.');
+      showToast(state.lang === 'de' ? 'Erfolgreich abgemeldet.' : 'Uspješno ste se odjavili.');
     }
 
     // =========================================================
-    // 7. NAVIGACIJA POGLEDA
-    // =========================================================
-    function switchView(viewName) {
-      state.activeView = viewName;
-      ['locked', 'auth', 'wizard', 'tickets', 'faq'].forEach(v => {
-        document.getElementById(`view-${v}`).classList.toggle('hidden', v !== viewName);
-      });
-
-      const navBtns = ['wizard', 'tickets', 'faq'];
-      navBtns.forEach(n => {
-        const btn = document.getElementById(`nav-${n}`);
-        if (!btn) return;
-        btn.className = n === viewName
-          ? 'px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-cyan-500 text-slate-950 cursor-pointer flex items-center gap-1.5'
-          : 'px-3 py-1.5 rounded-lg text-xs font-semibold transition text-slate-300 hover:text-white cursor-pointer flex items-center gap-1.5';
-      });
-
-      if (viewName === 'tickets') {
-        renderTicketsList();
-      } else if (viewName === 'faq') {
-        renderFaqList();
-      }
-    }
-
-    // =========================================================
-    // 8. ČAROBNJAK ZA PRIJAVU PROBLEMA + PRILOG SLIKE DO 5 MB
+    // 7. ČAROBNJAK ZA NOVI TICKET (KORACI 1 - 5)
     // =========================================================
     function renderCategories() {
       const grid = document.getElementById('category-grid');
-      const isDe = state.lang === 'de';
-      grid.innerHTML = CATEGORIES.map(cat => {
-        const info = isDe ? cat.de : cat.hr;
+      if (!grid) return;
+      grid.innerHTML = CATEGORIES.map((cat) => {
+        const info = state.lang === 'de' ? cat.de : cat.hr;
         return `
           <button type="button" onclick="selectCategory('${cat.id}')" class="glass-card rounded-2xl p-4 text-left flex items-start gap-3.5 cursor-pointer group">
             <div class="w-11 h-11 rounded-xl bg-cyan-500/10 border border-cyan-400/20 flex items-center justify-center text-2xl shrink-0 group-hover:scale-105 transition">
@@ -1462,44 +1497,58 @@
     }
 
     function selectCategory(catId) {
-      const cat = CATEGORIES.find(c => c.id === catId);
+      const cat = CATEGORIES.find((c) => c.id === catId);
       if (!cat) return;
       state.selectedCategory = cat;
-      renderSystems(cat);
-      goToStep(2);
-    }
+      const info = state.lang === 'de' ? cat.de : cat.hr;
 
-    function renderSystems(cat) {
-      const isDe = state.lang === 'de';
-      const catInfo = isDe ? cat.de : cat.hr;
-      document.getElementById('s2-cat-pill').textContent = `${cat.icon} ${catInfo.title}`;
-      const grid = document.getElementById('system-grid');
-      grid.innerHTML = cat.systems.map((sys, idx) => {
-        const label = isDe ? sys.de : sys.hr;
+      document.getElementById('s2-cat-pill').textContent = `${cat.icon} ${info.title}`;
+      const sysGrid = document.getElementById('system-grid');
+      sysGrid.innerHTML = cat.systems.map((sys, idx) => {
+        const label = state.lang === 'de' ? sys.de : sys.hr;
         return `
           <button type="button" onclick="selectSystem(${idx})" class="glass-card rounded-2xl p-4 text-left flex items-center justify-between gap-3 cursor-pointer group">
-            <span class="text-xs sm:text-sm font-semibold text-white group-hover:text-cyan-300 transition">${label}</span>
+            <span class="font-semibold text-sm text-white group-hover:text-cyan-300 transition">${label}</span>
             <span class="text-cyan-400 font-bold text-sm">→</span>
           </button>
         `;
       }).join('');
+
+      goToStep(2);
     }
 
     function selectSystem(sysIdx) {
       if (!state.selectedCategory) return;
-      state.selectedSystem = state.selectedCategory.systems[sysIdx];
-      const isDe = state.lang === 'de';
-      const catTitle = isDe ? state.selectedCategory.de.title : state.selectedCategory.hr.title;
-      const sysTitle = isDe ? state.selectedSystem.de : state.selectedSystem.hr;
-      document.getElementById('s3-sys-pill').textContent = `${state.selectedCategory.icon} ${catTitle} • ${sysTitle}`;
+      const sysObj = state.selectedCategory.systems[sysIdx];
+      state.selectedSystem = state.lang === 'de' ? sysObj.de : sysObj.hr;
+      const catInfo = state.lang === 'de' ? state.selectedCategory.de : state.selectedCategory.hr;
+
+      document.getElementById('s3-sys-pill').textContent = `${catInfo.title} • ${state.selectedSystem}`;
       goToStep(3);
+    }
+
+    function goToStep(stepNum) {
+      state.wizardStep = stepNum;
+      [1, 2, 3, 4, 5].forEach((n) => {
+        const el = document.getElementById(`wizard-step-${n}`);
+        if (el) el.classList.toggle('hidden', n !== stepNum);
+      });
+
+      const pct = stepNum >= 4 ? 100 : stepNum * 25;
+      document.getElementById('wiz-progress-bar').style.width = `${pct}%`;
+      document.getElementById('wiz-step-indicator').textContent = stepNum === 5
+        ? 'GOTOVO'
+        : `KORAK ${stepNum} / 4`;
     }
 
     function selectUrgency(idx) {
       state.selectedUrgencyIdx = idx;
-      const isDe = state.lang === 'de';
-      state.selectedUrgency = isDe ? URGENCY_LABELS[idx].de : URGENCY_LABELS[idx].hr;
-      document.querySelectorAll('.urg-btn').forEach((btn, i) => {
+      const u = URGENCY_LABELS[idx];
+      state.selectedUrgency = state.lang === 'de' ? u.de : u.hr;
+
+      [0, 1, 2, 3].forEach((i) => {
+        const btn = document.getElementById(`urg-btn-${i}`);
+        if (!btn) return;
         btn.className = i === idx
           ? 'urg-btn py-2.5 px-3 rounded-xl border border-cyan-400 bg-cyan-500/15 text-xs font-semibold text-cyan-200 cursor-pointer'
           : 'urg-btn py-2.5 px-3 rounded-xl border border-white/10 bg-slate-900/70 text-xs font-semibold text-slate-300 cursor-pointer';
@@ -1508,183 +1557,145 @@
 
     function selectLocation(idx) {
       state.selectedLocationIdx = idx;
-      const isDe = state.lang === 'de';
-      state.selectedLocation = isDe ? LOCATION_LABELS[idx].de : LOCATION_LABELS[idx].hr;
-      document.querySelectorAll('.loc-btn').forEach((btn, i) => {
+      const l = LOCATION_LABELS[idx];
+      state.selectedLocation = state.lang === 'de' ? l.de : l.hr;
+
+      [0, 1, 2].forEach((i) => {
+        const btn = document.getElementById(`loc-btn-${i}`);
+        if (!btn) return;
         btn.className = i === idx
           ? 'loc-btn py-2.5 px-3 rounded-xl border border-cyan-400 bg-cyan-500/15 text-xs font-semibold text-cyan-200 cursor-pointer'
           : 'loc-btn py-2.5 px-3 rounded-xl border border-white/10 bg-slate-900/70 text-xs font-semibold text-slate-300 cursor-pointer';
       });
     }
 
-    function handleFileAttachment(e) {
-      const file = e.target.files?.[0];
+    function handleFileAttachment(event) {
+      const file = event.target.files && event.target.files[0];
       if (!file) return;
-      const maxBytes = 5 * 1024 * 1024; // 5 MB
+
+      const maxBytes = 5 * 1024 * 1024;
       if (file.size > maxBytes) {
-        showToast(state.lang === 'de'
-          ? '⚠️ Bild ist größer als 5 MB! Bitte wählen Sie eine kleinere Datei.'
-          : '⚠️ Slika je veća od 5 MB! Odaberite manju datoteku.');
-        e.target.value = '';
+        showToast(state.lang === 'de' ? 'Datei ist größer als 5 MB!' : 'Slika je veća od dopuštenih 5 MB!');
+        event.target.value = '';
         return;
       }
 
-      const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
-      state.attachmentName = file.name;
-      state.attachmentSizeLabel = `${sizeMb} MB`;
-
       const reader = new FileReader();
-      reader.onload = function (ev) {
-        state.attachmentDataUrl = ev.target.result || '';
-        document.getElementById('attachment-label').textContent = `${file.name} (${sizeMb} MB)`;
+      reader.onload = (e) => {
+        state.attachmentName = file.name;
+        state.attachmentSizeLabel = `${(file.size / 1024 / 1024).toFixed(2)} MB`;
+        state.attachmentDataUrl = e.target.result;
+
+        document.getElementById('attachment-label').textContent = file.name;
         document.getElementById('remove-attachment-btn').classList.remove('hidden');
+        document.getElementById('attachment-preview-box').classList.remove('hidden');
         document.getElementById('attachment-preview-img').src = state.attachmentDataUrl;
         document.getElementById('attachment-preview-name').textContent = file.name;
-        document.getElementById('attachment-preview-size').textContent = `${sizeMb} MB`;
-        document.getElementById('attachment-preview-box').classList.remove('hidden');
+        document.getElementById('attachment-preview-size').textContent = state.attachmentSizeLabel;
       };
       reader.readAsDataURL(file);
     }
 
-    function clearAttachment(e) {
-      if (e) {
-        e.preventDefault();
-        e.stopPropagation();
+    function clearAttachment(event) {
+      if (event) {
+        event.preventDefault();
+        event.stopPropagation();
       }
       state.attachmentName = '';
       state.attachmentSizeLabel = '';
       state.attachmentDataUrl = '';
       document.getElementById('ticket-file-input').value = '';
-      document.getElementById('attachment-label').textContent = state.lang === 'de'
-        ? 'Bild bis 5 MB auswählen (.png, .jpg, .webp)'
-        : 'Odaberite sliku do 5 MB (.png, .jpg, .webp)';
+      document.getElementById('attachment-label').textContent = 'Odaberite sliku do 5 MB (.png, .jpg, .webp)';
       document.getElementById('remove-attachment-btn').classList.add('hidden');
       document.getElementById('attachment-preview-box').classList.add('hidden');
-    }
-
-    function goToStep(stepNum) {
-      state.wizardStep = stepNum;
-      [1, 2, 3, 4, 5].forEach(n => {
-        document.getElementById(`wizard-step-${n}`).classList.toggle('hidden', n !== stepNum);
-      });
-      updateWizardHeader();
-    }
-
-    function updateWizardHeader() {
-      const isDe = state.lang === 'de';
-      const step = Math.min(state.wizardStep, 4);
-      document.getElementById('wiz-step-indicator').textContent = isDe ? `SCHRITT ${step} / 4` : `KORAK ${step} / 4`;
-      document.getElementById('wiz-progress-bar').style.width = `${step * 25}%`;
-
-      const titlesHr = ['Odabir kategorije problema', 'Odabir sustava ili uređaja', 'Opis problema i prilog', 'Završna provjera i slanje'];
-      const titlesDe = ['Problemkategorie wählen', 'System oder Gerät wählen', 'Problembeschreibung & Anhang', 'Abschlussprüfung & Senden'];
-      document.getElementById('wiz-step-title').textContent = isDe ? titlesDe[step - 1] : titlesHr[step - 1];
     }
 
     function prepareStep4() {
       const subject = document.getElementById('ticket-subject').value.trim();
       const desc = document.getElementById('ticket-description').value.trim();
-      const isDe = state.lang === 'de';
 
       if (!subject || !desc) {
-        showToast(isDe ? '⚠️ Bitte füllen Sie Betreff und Beschreibung aus.' : '⚠️ Molimo upišite naslov i detaljan opis problema.');
+        showToast(state.lang === 'de' ? 'Bitte Betreff und Beschreibung ausfüllen!' : 'Molimo unesite naslov i opis problema!');
         return;
       }
 
-      const rand = Math.floor(100 + Math.random() * 900);
-      state.generatedTicketId = `#SUP-2026-${rand}`;
+      const randomNum = Math.floor(100 + Math.random() * 900);
+      state.generatedTicketId = `SUP-2026-${randomNum}`;
 
-      const catTitle = isDe ? state.selectedCategory.de.title : state.selectedCategory.hr.title;
-      const sysTitle = isDe ? state.selectedSystem.de : state.selectedSystem.hr;
-      const errCode = document.getElementById('ticket-error-code').value.trim();
-
-      document.getElementById('sum-ticket-id').textContent = state.generatedTicketId;
+      const catInfo = state.lang === 'de' ? state.selectedCategory.de : state.selectedCategory.hr;
+      document.getElementById('sum-ticket-id').textContent = `#${state.generatedTicketId}`;
       document.getElementById('sum-user').textContent = `${state.user.name} (${state.user.email})`;
-      document.getElementById('sum-cat-sys').textContent = `${catTitle} → ${sysTitle}`;
+      document.getElementById('sum-cat-sys').textContent = `${catInfo.title} — ${state.selectedSystem}`;
       document.getElementById('sum-urg-loc').textContent = `${state.selectedUrgency} • ${state.selectedLocation}`;
       document.getElementById('email-body-subject').textContent = subject;
-      document.getElementById('email-body-desc').textContent = errCode ? `${desc}\n\n[Error Code: ${errCode}]` : desc;
-
+      document.getElementById('email-body-desc').textContent = desc;
       document.getElementById('email-body-attachment').textContent = state.attachmentName
         ? `📎 ${state.attachmentName} (${state.attachmentSizeLabel})`
-        : (isDe ? 'Ohne Anhang' : 'Bez privitka');
+        : 'Bez privitka';
 
-      const previewWrap = document.getElementById('sum-image-preview-wrap');
+      const imgWrap = document.getElementById('sum-image-preview-wrap');
       if (state.attachmentDataUrl) {
+        imgWrap.classList.remove('hidden');
         document.getElementById('sum-image-preview').src = state.attachmentDataUrl;
-        previewWrap.classList.remove('hidden');
       } else {
-        previewWrap.classList.add('hidden');
+        imgWrap.classList.add('hidden');
       }
 
       goToStep(4);
     }
 
     async function submitTicket() {
-      const isDe = state.lang === 'de';
       const subject = document.getElementById('ticket-subject').value.trim();
       const desc = document.getElementById('ticket-description').value.trim();
-      const errCode = document.getElementById('ticket-error-code').value.trim();
-      const catTitle = isDe ? state.selectedCategory.de.title : state.selectedCategory.hr.title;
-      const sysTitle = isDe ? state.selectedSystem.de : state.selectedSystem.hr;
-      const nowStr = new Date().toLocaleString('hr-HR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      const errorCode = document.getElementById('ticket-error-code').value.trim();
+      const catInfo = state.lang === 'de' ? state.selectedCategory.de : state.selectedCategory.hr;
+
+      const nowStr = new Date().toLocaleString('hr-HR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
 
       const newTicket = {
         id: state.generatedTicketId,
         userName: state.user.name,
         userEmail: state.user.email,
-        userDept: state.user.dept || 'Korisnik',
-        category: catTitle,
-        system: sysTitle,
+        category: catInfo.title,
+        system: state.selectedSystem,
         urgency: state.selectedUrgency,
         location: state.selectedLocation,
         subject,
         description: desc,
-        errorCode: errCode,
+        errorCode,
         attachmentName: state.attachmentName,
         attachmentDataUrl: state.attachmentDataUrl,
         status: 'Na čekanju',
-        createdAt: nowStr,
         rating: null,
+        createdAt: nowStr,
+        createdAtMs: Date.now(),
         messages: [
           {
             sender: state.user.name,
             role: 'user',
-            text: errCode ? `${desc}\n\n[Kod greške: ${errCode}]` : desc,
+            text: desc + (errorCode ? `\n\n[Kod greške: ${errorCode}]` : ''),
             time: nowStr,
-            attachmentDataUrl: state.attachmentDataUrl || '',
-            attachmentName: state.attachmentName || '',
-            internal: false
+            internal: false,
+            attachmentDataUrl: state.attachmentDataUrl
           }
         ]
       };
 
-      const list = getTickets();
-      list.unshift(newTicket);
-      saveTickets(list);
+      const tickets = getTickets();
+      tickets.unshift(newTicket);
+      saveTickets(tickets);
       await syncTicketToCloud(newTicket);
 
-      // Opcionalna Web3Forms e-mail obavijest ako je ključ upisan
-      if (WEB3FORMS_ACCESS_KEY) {
-        try {
-          fetch('https://api.web3forms.com/submit', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              access_key: WEB3FORMS_ACCESS_KEY,
-              subject: `[NEXUS IT] Novi Ticket ${newTicket.id}: ${subject}`,
-              from_name: newTicket.userName,
-              email: newTicket.userEmail,
-              message: `Kod: ${newTicket.id}\nKorisnik: ${newTicket.userName} (${newTicket.userEmail})\nKategorija: ${catTitle} / ${sysTitle}\nHitnost: ${state.selectedUrgency}\nOpis:\n${desc}`
-            })
-          });
-        } catch (e) {}
-      }
-
-      updateTicketsBadge();
-      document.getElementById('final-ticket-code').textContent = newTicket.id;
+      updateNavTicketsBadge();
+      document.getElementById('final-ticket-code').textContent = `#${newTicket.id}`;
       goToStep(5);
-      showToast(isDe ? '🚀 Ticket erfolgreich übermittelt!' : '🚀 Ticket je uspješno poslan!');
+      showToast(state.lang === 'de' ? 'Ticket erfolgreich übermittelt!' : 'Ticket je uspješno spremljen!');
     }
 
     function resetWizard() {
@@ -1694,195 +1705,185 @@
       document.getElementById('ticket-description').value = '';
       document.getElementById('ticket-error-code').value = '';
       clearAttachment();
+      selectUrgency(1);
+      selectLocation(0);
       goToStep(1);
       switchView('wizard');
     }
 
     // =========================================================
-    // 9. PREGLED TICKETA, KPI STATISTIKA I ADMIN PRETRAGA
+    // 8. PREGLED TICKETA, ADMIN KONZOLA I CHAT MODAL
     // =========================================================
-    function getVisibleTickets() {
+    function updateNavTicketsBadge() {
+      if (!state.user) return;
       const all = getTickets();
-      if (!state.user) return [];
-      if (state.user.role === 'admin') return all;
-      return all.filter(t => t.userEmail.toLowerCase() === state.user.email.toLowerCase());
-    }
-
-    function updateTicketsBadge() {
-      const count = getVisibleTickets().length;
+      const visible = state.user.role === 'admin'
+        ? all
+        : all.filter((t) => t.userEmail === state.user.email);
       const badge = document.getElementById('tickets-count-badge');
-      if (badge) badge.textContent = count;
+      if (badge) badge.textContent = visible.length;
     }
 
-    function setTicketFilter(flt) {
-      state.currentFilter = flt;
-      const map = { ALL: 'flt-ALL', 'Na čekanju': 'flt-PENDING', 'Nije riješeno': 'flt-OPEN', 'Riješeno': 'flt-RESOLVED' };
-      Object.entries(map).forEach(([key, elId]) => {
-        const el = document.getElementById(elId);
-        if (!el) return;
-        el.className = key === flt
+    function setTicketFilter(filterVal) {
+      state.currentFilter = filterVal;
+      const map = {
+        'ALL': 'flt-ALL',
+        'Na čekanju': 'flt-PENDING',
+        'Nije riješeno': 'flt-OPEN',
+        'Riješeno': 'flt-RESOLVED'
+      };
+      Object.entries(map).forEach(([key, btnId]) => {
+        const btn = document.getElementById(btnId);
+        if (!btn) return;
+        btn.className = key === filterVal
           ? 'flt-btn px-3.5 py-1.5 rounded-xl text-xs font-bold bg-cyan-500 text-slate-950 cursor-pointer'
           : 'flt-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white/5 text-slate-300 border border-white/10 cursor-pointer';
       });
       renderTicketsList();
     }
 
-    function clearAdminSearch() {
-      document.getElementById('admin-code-search').value = '';
-      renderTicketsList();
+    function renderAdminKPIs(allTickets) {
+      const total = allTickets.length;
+      const pending = allTickets.filter((t) => t.status !== 'Riješeno').length;
+      const resolved = allTickets.filter((t) => t.status === 'Riješeno').length;
+      const rated = allTickets.filter((t) => typeof t.rating === 'number');
+      const avgRating = rated.length
+        ? (rated.reduce((acc, t) => acc + t.rating, 0) / rated.length).toFixed(1) + ' ⭐'
+        : '— ⭐';
+
+      document.getElementById('kpi-val-total').textContent = total;
+      document.getElementById('kpi-val-pending').textContent = pending;
+      document.getElementById('kpi-val-resolved').textContent = resolved;
+      document.getElementById('kpi-val-rating').textContent = avgRating;
+      document.getElementById('kpi-val-users').textContent = getUsers().length;
     }
 
     function toggleRegisteredUsersPanel() {
       const panel = document.getElementById('admin-users-panel');
       panel.classList.toggle('hidden');
-      renderRegisteredUsersList();
+      if (!panel.classList.contains('hidden')) {
+        renderRegisteredUsersList();
+      }
     }
 
     function renderRegisteredUsersList() {
-      const container = document.getElementById('admin-users-list');
-      if (!container) return;
+      const listEl = document.getElementById('admin-users-list');
       const users = getUsers();
-      const isDe = state.lang === 'de';
-      if (users.length === 0) {
-        container.innerHTML = `<p class="text-xs text-slate-400 col-span-full py-2">${isDe ? 'Noch keine registrierten Nutzer.' : 'Još nema registriranih korisnika.'}</p>`;
+      if (!users.length) {
+        listEl.innerHTML = `<p class="text-xs text-slate-400 col-span-2">Nema registriranih korisnika.</p>`;
         return;
       }
-      container.innerHTML = users.map(u => `
-        <div class="p-3 rounded-xl bg-slate-900/90 border border-white/10 flex items-center justify-between gap-2">
-          <div class="min-w-0">
-            <p class="text-xs font-bold text-white truncate">👤 ${u.name}</p>
-            <p class="text-[11px] font-mono text-cyan-300 truncate">${u.email}</p>
-            <p class="text-[10px] text-slate-400 truncate">${u.dept || 'Korisnik'}${u.registeredAt ? ` • ${u.registeredAt}` : ''}</p>
-          </div>
-          <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-mono shrink-0">AKTIVAN</span>
+      listEl.innerHTML = users.map((u) => `
+        <div class="p-3 rounded-xl bg-slate-900/90 border border-white/10 text-xs">
+          <p class="font-bold text-white">${u.name}</p>
+          <p class="text-cyan-300 font-mono text-[11px]">${u.email}</p>
+          <p class="text-slate-400 text-[11px] mt-0.5">${u.dept || 'Korisnik'}</p>
         </div>
       `).join('');
     }
 
-    function handleAdminSearchEnter(e) {
-      if (e.key !== 'Enter') return;
-      const q = document.getElementById('admin-code-search').value.trim().toLowerCase();
-      if (!q) return;
-      const exact = getTickets().find(t => t.id.toLowerCase() === q || t.id.toLowerCase().endsWith(q));
-      if (exact) {
-        openTicketModal(exact.id);
-      }
+    function clearAdminSearch() {
+      const inp = document.getElementById('admin-code-search');
+      inp.value = '';
+      document.getElementById('clear-admin-search-btn').classList.add('hidden');
+      renderTicketsList();
     }
 
-    function getStatusBadgeHtml(status) {
-      const isDe = state.lang === 'de';
-      if (status === 'Riješeno') {
-        return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">✅ ${isDe ? 'Gelöst' : 'Riješeno'}</span>`;
-      }
-      if (status === 'Nije riješeno') {
-        return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">🔧 ${isDe ? 'Ungelöst' : 'Nije riješeno'}</span>`;
-      }
-      return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-400/30">⏳ ${isDe ? 'Wartend' : 'Na čekanju'}</span>`;
+    function handleAdminSearchEnter(event) {
+      if (event.key !== 'Enter') return;
+      const q = event.target.value.trim().toLowerCase();
+      if (!q) return;
+      const match = getTickets().find((t) => t.id.toLowerCase().includes(q));
+      if (match) openTicketModal(match.id);
+    }
+
+    function getStatusBadgeClass(status) {
+      if (status === 'Riješeno') return 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30';
+      if (status === 'Nije riješeno') return 'bg-rose-500/15 text-rose-300 border border-rose-400/30';
+      return 'bg-amber-500/15 text-amber-300 border border-amber-400/30';
     }
 
     function renderTicketsList() {
-      const isAdmin = state.user?.role === 'admin';
-      const isDe = state.lang === 'de';
-
-      document.getElementById('tickets-page-title').textContent = isAdmin
-        ? (isDe ? 'IT Admin Konsole — Alle Tickets' : 'IT Admin konzola — Svi korisnički ticketi')
-        : (isDe ? 'Meine Tickets' : 'Moji Ticketi');
-      document.getElementById('tickets-page-sub').textContent = isAdmin
-        ? (isDe ? 'Suchen Sie nach Ticket-Code, verwalten Sie Status und antworten Sie Nutzern.' : 'Pretražujte po kodu ticketa, mijenjajte statuse i odgovarajte korisnicima.')
-        : (isDe ? 'Übersicht Ihrer Anfragen und direkte Kommunikation mit dem IT-Support.' : 'Pregled svih poslanih zahtjeva i izravna komunikacija s IT podrškom.');
+      if (!state.user) return;
+      const isAdmin = state.user.role === 'admin';
+      const allTickets = getTickets();
 
       document.getElementById('admin-kpi-bar').classList.toggle('hidden', !isAdmin);
       document.getElementById('admin-search-box').classList.toggle('hidden', !isAdmin);
-      if (!isAdmin) {
-        document.getElementById('admin-users-panel').classList.add('hidden');
+      if (isAdmin) {
+        renderAdminKPIs(allTickets);
       }
 
-      let list = getVisibleTickets();
+      let filtered = isAdmin
+        ? [...allTickets]
+        : allTickets.filter((t) => t.userEmail === state.user.email);
+
+      if (state.currentFilter !== 'ALL') {
+        filtered = filtered.filter((t) => t.status === state.currentFilter);
+      }
 
       if (isAdmin) {
-        const total = list.length;
-        const resolved = list.filter(t => t.status === 'Riješeno').length;
-        const pending = total - resolved;
-        const rated = list.filter(t => typeof t.rating === 'number');
-        const avg = rated.length ? (rated.reduce((s, t) => s + t.rating, 0) / rated.length).toFixed(1) : '—';
-        const usersCount = getUsers().length;
-
-        document.getElementById('kpi-val-total').textContent = total;
-        document.getElementById('kpi-val-pending').textContent = pending;
-        document.getElementById('kpi-val-resolved').textContent = resolved;
-        document.getElementById('kpi-val-rating').textContent = `${avg} ⭐`;
-        document.getElementById('kpi-val-users').textContent = usersCount;
-        renderRegisteredUsersList();
-
-        const searchInput = document.getElementById('admin-code-search');
-        const q = searchInput ? searchInput.value.trim().toLowerCase() : '';
+        const searchInp = document.getElementById('admin-code-search');
+        const q = searchInp ? searchInp.value.trim().toLowerCase() : '';
         document.getElementById('clear-admin-search-btn').classList.toggle('hidden', !q);
         if (q) {
-          list = list.filter(t =>
+          filtered = filtered.filter((t) =>
             t.id.toLowerCase().includes(q) ||
-            t.userName.toLowerCase().includes(q) ||
-            t.userEmail.toLowerCase().includes(q) ||
-            t.subject.toLowerCase().includes(q)
+            (t.userName && t.userName.toLowerCase().includes(q)) ||
+            (t.userEmail && t.userEmail.toLowerCase().includes(q)) ||
+            (t.subject && t.subject.toLowerCase().includes(q))
           );
         }
       }
 
-      if (state.currentFilter !== 'ALL') {
-        list = list.filter(t => t.status === state.currentFilter);
-      }
-
       const container = document.getElementById('tickets-list-container');
-      if (list.length === 0) {
+      if (!filtered.length) {
         container.innerHTML = `
           <div class="glass-panel rounded-3xl p-8 text-center space-y-2">
-            <p class="text-3xl">📭</p>
-            <h3 class="text-base font-bold text-white">${isDe ? 'Keine Tickets gefunden' : 'Nema pronađenih ticketa'}</h3>
-            <p class="text-xs text-slate-400">${isDe ? 'Erstellen Sie ein neues Ticket oder ändern Sie den Filter.' : 'Otvorite novi ticket ili promijenite filter prikaza.'}</p>
+            <p class="text-2xl">📭</p>
+            <p class="text-sm font-bold text-white">${state.lang === 'de' ? 'Keine Tickets gefunden' : 'Nema pronađenih ticketa'}</p>
+            <p class="text-xs text-slate-400">${state.lang === 'de' ? 'Erstellen Sie ein neues Ticket über den Button oben.' : 'Otvorite novi ticket klikom na gumb + Novi Ticket.'}</p>
           </div>
         `;
         return;
       }
 
-      container.innerHTML = list.map(t => `
+      container.innerHTML = filtered.map((t) => `
         <div onclick="openTicketModal('${t.id}')" class="glass-card rounded-2xl p-4 sm:p-5 cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div class="space-y-1.5 min-w-0">
+          <div class="space-y-1 min-w-0">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="font-mono text-xs font-extrabold text-cyan-400">${t.id}</span>
-              ${getStatusBadgeHtml(t.status)}
-              <span class="text-[11px] px-2 py-0.5 rounded-md bg-white/5 text-slate-300 border border-white/10">${t.category}</span>
-              ${t.attachmentDataUrl ? `<span class="text-[11px] px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 border border-indigo-400/25">📎 Slika</span>` : ''}
+              <span class="font-mono text-xs font-bold text-cyan-400">#${t.id}</span>
+              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${getStatusBadgeClass(t.status)}">${t.status}</span>
+              <span class="text-[11px] text-slate-400 font-mono">${t.createdAt}</span>
             </div>
             <h3 class="font-bold text-white text-sm sm:text-base truncate">${t.subject}</h3>
-            <p class="text-xs text-slate-400 truncate">
-              👤 <strong class="text-slate-300">${t.userName}</strong> (${t.userEmail}) • 🕒 ${t.createdAt}
-            </p>
+            <p class="text-xs text-slate-400 truncate">${t.category} • ${t.system} ${isAdmin ? `• 👤 ${t.userName} (${t.userEmail})` : ''}</p>
           </div>
-          <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-white/5">
-            <span class="text-xs font-mono text-slate-400">💬 ${t.messages ? t.messages.length : 1}</span>
-            <span class="px-3 py-1.5 rounded-xl bg-cyan-500/10 text-cyan-300 border border-cyan-400/25 text-xs font-bold">
-              ${isDe ? 'Öffnen →' : 'Otvori →'}
-            </span>
+          <div class="flex items-center gap-2 shrink-0">
+            ${t.rating ? `<span class="px-2 py-1 rounded-lg bg-amber-500/15 text-amber-300 text-xs font-bold">${t.rating}⭐</span>` : ''}
+            <span class="px-3 py-1.5 rounded-xl bg-white/5 text-xs font-semibold text-cyan-300 border border-white/10">Otvori →</span>
           </div>
         </div>
       `).join('');
     }
 
-    // =========================================================
-    // 10. MODAL TICKETA, CHAT, INTERNE BILJEŠKE I OCJENA
-    // =========================================================
-    function openTicketModal(ticketId, preserveScroll = false) {
-      const ticket = getTickets().find(t => t.id === ticketId);
+    function openTicketModal(ticketId) {
+      const ticket = getTickets().find((t) => t.id === ticketId);
       if (!ticket) return;
+      state.activeModalTicketId = ticket.id;
+      renderTicketModalContent(ticket);
+      document.getElementById('ticket-detail-modal').classList.remove('hidden');
+    }
 
-      state.activeModalTicketId = ticketId;
-      const isAdmin = state.user?.role === 'admin';
-      const isDe = state.lang === 'de';
+    function renderTicketModalContent(ticket) {
+      const isAdmin = state.user && state.user.role === 'admin';
+      document.getElementById('modal-ticket-id').textContent = `#${ticket.id}`;
+      const stBadge = document.getElementById('modal-ticket-status-badge');
+      stBadge.textContent = ticket.status;
+      stBadge.className = `px-2.5 py-0.5 rounded-full text-[11px] font-bold ${getStatusBadgeClass(ticket.status)}`;
 
-      document.getElementById('modal-ticket-id').textContent = ticket.id;
-      document.getElementById('modal-ticket-status-badge').outerHTML = `<span id="modal-ticket-status-badge">${getStatusBadgeHtml(ticket.status)}</span>`;
       document.getElementById('modal-ticket-subject').textContent = ticket.subject;
       document.getElementById('modal-ticket-meta').textContent = `${ticket.userName} (${ticket.userEmail}) • ${ticket.location}`;
-
       document.getElementById('modal-meta-cat').textContent = ticket.category;
       document.getElementById('modal-meta-sys').textContent = ticket.system;
       document.getElementById('modal-meta-urg').textContent = ticket.urgency;
@@ -1891,60 +1892,35 @@
       document.getElementById('modal-status-controls').classList.toggle('hidden', !isAdmin);
       document.getElementById('admin-reply-tools').classList.toggle('hidden', !isAdmin);
 
-      // Ocjena podrške ako je Riješeno
       const ratingBox = document.getElementById('modal-rating-box');
-      if (ticket.status === 'Riješeno') {
+      if (!isAdmin && ticket.status === 'Riješeno') {
         ratingBox.classList.remove('hidden');
-        if (typeof ticket.rating === 'number') {
-          document.getElementById('md-rating-prompt').textContent = isDe
-            ? `⭐ Nutzerbewertung: ${ticket.rating} / 5`
-            : `⭐ Ocjena podrške: ${ticket.rating} / 5`;
-        } else {
-          document.getElementById('md-rating-prompt').textContent = isDe
-            ? '⭐ Bewerten Sie den IT-Support:'
-            : '⭐ Ocijenite kvalitetu IT podrške:';
-        }
       } else {
         ratingBox.classList.add('hidden');
       }
 
-      // Render poruka
-      const msgsList = document.getElementById('modal-messages-list');
-      const visibleMessages = (ticket.messages || []).filter(m => isAdmin || !m.internal);
-
-      msgsList.innerHTML = visibleMessages.map(m => {
-        const isIt = m.role === 'admin';
-        const isInternal = m.internal === true;
-        let boxStyle = isIt
-          ? 'bg-indigo-500/15 border-indigo-400/35 ml-4 sm:ml-8'
-          : 'bg-slate-900/90 border-white/10 mr-4 sm:mr-8';
-        if (isInternal) {
-          boxStyle = 'bg-amber-500/15 border-amber-400/40 mx-2';
-        }
-
+      const msgsEl = document.getElementById('modal-messages-list');
+      const visibleMsgs = (ticket.messages || []).filter((m) => isAdmin || !m.internal);
+      msgsEl.innerHTML = visibleMsgs.map((m) => {
+        const isSupport = m.role === 'admin';
+        const bubbleClass = m.internal
+          ? 'bg-amber-500/15 border border-amber-400/35 text-amber-100'
+          : isSupport
+            ? 'bg-indigo-500/15 border border-indigo-400/30 text-slate-100'
+            : 'bg-slate-900/90 border border-white/10 text-slate-200';
         return `
-          <div class="p-3.5 rounded-2xl border ${boxStyle} space-y-1.5">
-            <div class="flex items-center justify-between gap-2 text-[11px]">
-              <span class="font-bold ${isInternal ? 'text-amber-300' : (isIt ? 'text-indigo-300' : 'text-cyan-300')}">
-                ${isInternal ? '🔒 INTERNA IT BILJEŠKA' : (isIt ? '🛡️ ' + m.sender : '👤 ' + m.sender)}
+          <div class="p-3.5 rounded-2xl ${bubbleClass} space-y-1.5">
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="font-bold ${isSupport ? 'text-indigo-300' : 'text-cyan-300'}">
+                ${m.sender} ${m.internal ? '🔒 (Interna IT bilješka)' : ''}
               </span>
-              <span class="font-mono text-slate-400">${m.time || ''}</span>
+              <span class="font-mono text-slate-400">${m.time}</span>
             </div>
-            <p class="text-xs sm:text-sm text-slate-200 whitespace-pre-line leading-relaxed">${m.text}</p>
-            ${m.attachmentDataUrl ? `
-              <div class="pt-1.5">
-                <img src="${m.attachmentDataUrl}" alt="${m.attachmentName || 'Prilog'}" class="max-h-56 rounded-xl border border-white/15 object-contain" />
-              </div>
-            ` : ''}
+            <p class="text-xs sm:text-sm whitespace-pre-line leading-relaxed">${m.text}</p>
+            ${m.attachmentDataUrl ? `<img src="${m.attachmentDataUrl}" alt="Privitak" class="max-h-48 rounded-xl border border-white/15 mt-2 object-contain" />` : ''}
           </div>
         `;
       }).join('');
-
-      document.getElementById('ticket-detail-modal').classList.remove('hidden');
-      if (!preserveScroll) {
-        const scroller = document.getElementById('modal-scroll-body');
-        scroller.scrollTop = scroller.scrollHeight;
-      }
     }
 
     function closeTicketModal() {
@@ -1952,31 +1928,50 @@
       document.getElementById('ticket-detail-modal').classList.add('hidden');
     }
 
+    async function changeTicketStatus(newStatus) {
+      if (!state.activeModalTicketId) return;
+      const tickets = getTickets();
+      const idx = tickets.findIndex((t) => t.id === state.activeModalTicketId);
+      if (idx === -1) return;
+
+      tickets[idx].status = newStatus;
+      saveTickets(tickets);
+      await syncTicketToCloud(tickets[idx]);
+
+      renderTicketModalContent(tickets[idx]);
+      renderTicketsList();
+      showToast(`Status promijenjen u: ${newStatus}`);
+    }
+
     function insertCannedReply(idx) {
       const item = CANNED_REPLIES[idx];
       if (!item) return;
-      const input = document.getElementById('modal-reply-input');
-      input.value = state.lang === 'de' ? item.de : item.hr;
-      input.focus();
+      document.getElementById('modal-reply-input').value = state.lang === 'de' ? item.de : item.hr;
     }
 
     async function sendDirectReply() {
-      if (!state.activeModalTicketId || !state.user) return;
       const input = document.getElementById('modal-reply-input');
       const text = input.value.trim();
-      if (!text) return;
+      if (!text || !state.activeModalTicketId) return;
 
-      const list = getTickets();
-      const idx = list.findIndex(t => t.id === state.activeModalTicketId);
+      const tickets = getTickets();
+      const idx = tickets.findIndex((t) => t.id === state.activeModalTicketId);
       if (idx === -1) return;
 
       const isAdmin = state.user.role === 'admin';
       const isInternal = isAdmin && document.getElementById('internal-note-chk').checked;
-      const resolveNow = isAdmin && document.getElementById('resolve-on-reply-chk').checked;
-      const nowStr = new Date().toLocaleString('hr-HR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      const resolveAfter = isAdmin && document.getElementById('resolve-on-reply-chk').checked;
 
-      list[idx].messages = list[idx].messages || [];
-      list[idx].messages.push({
+      const nowStr = new Date().toLocaleString('hr-HR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+
+      tickets[idx].messages = tickets[idx].messages || [];
+      tickets[idx].messages.push({
         sender: state.user.name,
         role: state.user.role,
         text,
@@ -1984,67 +1979,60 @@
         internal: isInternal
       });
 
-      if (isAdmin && !isInternal) {
-        list[idx].status = resolveNow ? 'Riješeno' : (list[idx].status === 'Na čekanju' ? 'Nije riješeno' : list[idx].status);
+      if (resolveAfter) {
+        tickets[idx].status = 'Riješeno';
+      } else if (isAdmin && !isInternal && tickets[idx].status === 'Na čekanju') {
+        tickets[idx].status = 'Nije riješeno';
       }
 
+      saveTickets(tickets);
+      await syncTicketToCloud(tickets[idx]);
+
       input.value = '';
-      document.getElementById('internal-note-chk').checked = false;
-      document.getElementById('resolve-on-reply-chk').checked = false;
+      if (document.getElementById('internal-note-chk')) document.getElementById('internal-note-chk').checked = false;
+      if (document.getElementById('resolve-on-reply-chk')) document.getElementById('resolve-on-reply-chk').checked = false;
 
-      saveTickets(list);
-      await syncTicketToCloud(list[idx]);
+      renderTicketModalContent(tickets[idx]);
       renderTicketsList();
-      openTicketModal(state.activeModalTicketId);
-    }
-
-    async function changeTicketStatus(newStatus) {
-      if (!state.activeModalTicketId || state.user?.role !== 'admin') return;
-      const list = getTickets();
-      const idx = list.findIndex(t => t.id === state.activeModalTicketId);
-      if (idx === -1) return;
-
-      list[idx].status = newStatus;
-      saveTickets(list);
-      await syncTicketToCloud(list[idx]);
-      renderTicketsList();
-      openTicketModal(state.activeModalTicketId, true);
-      showToast(state.lang === 'de' ? `Status geändert: ${newStatus}` : `Status promijenjen: ${newStatus}`);
     }
 
     async function rateTicket(stars) {
       if (!state.activeModalTicketId) return;
-      const list = getTickets();
-      const idx = list.findIndex(t => t.id === state.activeModalTicketId);
+      const tickets = getTickets();
+      const idx = tickets.findIndex((t) => t.id === state.activeModalTicketId);
       if (idx === -1) return;
 
-      list[idx].rating = stars;
-      saveTickets(list);
-      await syncTicketToCloud(list[idx]);
+      tickets[idx].rating = stars;
+      saveTickets(tickets);
+      await syncTicketToCloud(tickets[idx]);
+
       renderTicketsList();
-      openTicketModal(state.activeModalTicketId, true);
-      showToast(state.lang === 'de' ? `⭐ Danke für Ihre Bewertung (${stars}/5)!` : `⭐ Hvala na ocjeni podrške (${stars}/5)!`);
+      showToast(`Hvala na ocjeni (${stars}⭐)!`);
     }
 
     // =========================================================
-    // 11. FAQ BAZA ZNANJA
+    // 9. BAZA ZNANJA / FAQ
     // =========================================================
-    function renderFaqList() {
+    function renderFAQ() {
       const container = document.getElementById('faq-list-container');
-      const isDe = state.lang === 'de';
-      container.innerHTML = FAQ_ITEMS.map(item => `
-        <div class="glass-panel rounded-2xl p-4 sm:p-5 space-y-2 border border-white/10">
-          <span class="inline-block text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-400/25">${item.tag}</span>
-          <h3 class="text-sm sm:text-base font-bold text-white">${isDe ? item.deQ : item.hrQ}</h3>
-          <p class="text-xs text-slate-300 whitespace-pre-line leading-relaxed">${isDe ? item.deA : item.hrA}</p>
-        </div>
-      `).join('');
+      if (!container) return;
+      container.innerHTML = FAQ_ITEMS.map((item) => {
+        const q = state.lang === 'de' ? item.deQ : item.hrQ;
+        const a = state.lang === 'de' ? item.deA : item.hrA;
+        return `
+          <div class="glass-panel rounded-2xl p-5 space-y-2">
+            <span class="inline-block text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">${item.tag}</span>
+            <h3 class="font-bold text-white text-sm sm:text-base">${q}</h3>
+            <p class="text-xs text-slate-300 whitespace-pre-line leading-relaxed">${a}</p>
+          </div>
+        `;
+      }).join('');
     }
 
     // =========================================================
-    // 12. INICIJALIZACIJA PRI UČITAVANJU STRANICE
+    // 10. INICIJALIZACIJA PRI UČITAVANJU STRANICE
     // =========================================================
-    window.addEventListener('DOMContentLoaded', () => {
+    window.addEventListener('DOMContentLoaded', async () => {
       try {
         state.termsAccepted = localStorage.getItem(STORAGE_KEY_TERMS) === 'true';
       } catch (e) {
@@ -2052,7 +2040,6 @@
       }
 
       setLanguage('hr');
-      initRealtimeCloudListeners();
 
       if (!state.termsAccepted) {
         switchView('locked');
@@ -2060,6 +2047,8 @@
       } else {
         switchView('auth');
       }
+
+      await ensureAnonymousAuthAndSync();
     });
   </script>
 </body>
